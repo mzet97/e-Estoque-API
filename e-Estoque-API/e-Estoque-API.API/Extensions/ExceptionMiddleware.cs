@@ -1,4 +1,5 @@
-﻿using e_Estoque_API.Core.Exceptions;
+using e_Estoque_API.Application.Common.Behaviours;
+using e_Estoque_API.Core.Exceptions;
 using System.Net;
 using System.Text.Json;
 
@@ -32,8 +33,11 @@ public class ExceptionMiddleware
     {
         HttpStatusCode code = HttpStatusCode.InternalServerError;
 
-        if (exception is NotFoundException) code = HttpStatusCode.NotFound;
+        if (exception is e_Estoque_API.Core.Exceptions.NotFoundException) code = HttpStatusCode.NotFound;
         if (exception is ValidationException) code = HttpStatusCode.UnprocessableContent;
+        if (exception is e_Estoque_API.Core.Exceptions.ValidationException) code = HttpStatusCode.BadRequest;
+        if (exception is ForbiddenAccessException) code = HttpStatusCode.Forbidden;
+        if (exception is UnauthorizedAccessException) code = HttpStatusCode.Unauthorized;
 
         string result = JsonSerializer.Serialize(new { error = exception.Message });
 

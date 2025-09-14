@@ -1,4 +1,4 @@
-﻿using e_Estoque_API.Application.Categories.ViewModels;
+using e_Estoque_API.Application.Categories.ViewModels;
 using e_Estoque_API.Application.Extensions;
 using e_Estoque_API.Core.Events;
 using e_Estoque_API.Core.Exceptions;
@@ -36,6 +36,6 @@ public class GetByIdCategoryQueryHandler : IRequestHandler<GetByIdCategoryQuery,
             throw new NotFoundException("Not found");
         }
 
-        return new BaseResult<CategoryViewModel>(CategoryViewModel.FromEntity(entity));
+        return new BaseResult<CategoryViewModel>(CategoryViewModel.FromEntity(entity), true);
     }
 }

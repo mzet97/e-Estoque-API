@@ -1,22 +1,29 @@
-multitenancy_enabled: false
+# Mimir configuration for single-node deployment
+target: all
+
+server:
+  http_listen_port: 9009
+  grpc_listen_port: 9095
+  log_level: info
 
 common:
   storage:
     backend: filesystem
     filesystem:
-      dir: /tmp/mimir/chunks
+      dir: /tmp/mimir/data
 
 blocks_storage:
   backend: filesystem
-  bucket_store:
-    sync_dir: /tmp/mimir/tsdb-sync
   filesystem:
-    dir: /tmp/mimir/blocks
+    dir: /tmp/mimir/data
   tsdb:
-    dir: /tmp/mimir/tsdb
+    dir: /tmp/mimir/data/tsdb
+    retention_period: 24h
+  bucket_store:
+    sync_dir: /tmp/mimir/data/tsdb-sync
 
 compactor:
-  data_dir: /tmp/mimir/compactor
+  data_dir: /tmp/mimir/data/compactor
   sharding_ring:
     kvstore:
       store: memberlist
@@ -34,15 +41,32 @@ ingester:
       store: memberlist
     replication_factor: 1
 
-server:
-  http_listen_port: 9009
+store_gateway:
+  sharding_ring:
+    replication_factor: 1
+
+ruler:
+  rule_path: /tmp/mimir/data/ruler
+  ring:
+    kvstore:
+      store: memberlist
 
 ruler_storage:
   backend: filesystem
   filesystem:
-    dir: /tmp/mimir/rules
+    dir: /tmp/mimir/data/ruler
 
-alertmanager_storage:
-  backend: filesystem
-  filesystem:
-    dir: /tmp/mimir/alertmanager
+activity_tracker:
+  filepath: ""
+  max_entries: 0
+
+memberlist:
+  abort_if_cluster_join_fails: false
+  bind_port: 7946
+  join_members: []
+
+limits:
+  max_global_series_per_user: 150000
+  max_global_series_per_metric: 20000
+  ingestion_rate: 10000
+  ingestion_burst_size: 200000

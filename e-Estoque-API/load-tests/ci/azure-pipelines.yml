@@ -1,0 +1,841 @@
+# Azure DevOps Pipeline para Testes de Carga K6
+# Objetivo: Automação completa de testes de performance em CI/CD
+
+trigger:
+  branches:
+    include:
+      - main
+      - develop
+      - release/*
+  paths:
+    include:
+      - 'src/**'
+      - 'load-tests/**'
+      - 'azure-pipelines.yml'
+
+pr:
+  branches:
+    include:
+      - main
+      - develop
+  paths:
+    include:
+      - 'src/**'
+      - 'load-tests/**'
+
+schedules:
+  - cron: '0 2 * * *'  # Execução diária às 2h
+    displayName: 'Testes de Carga Noturnos'
+    branches:
+      include:
+        - main
+    always: true
+
+variables:
+  # Configurações globais
+  k6Version: '0.47.0'
+  nodeVersion: '18.x'
+  testTimeout: 30
+  
+  # Configurações de ambiente
+  ${{ if eq(variables['Build.SourceBranch'], 'refs/heads/main') }}:
+    targetEnvironment: 'production'
+    testTypes: 'smoke,load'
+  ${{ elseif eq(variables['Build.SourceBranch'], 'refs/heads/develop') }}:
+    targetEnvironment: 'staging'
+    testTypes: 'smoke,load,stress'
+  ${{ else }}:
+    targetEnvironment: 'development'
+    testTypes: 'smoke'
+  
+  # URLs por ambiente
+  developmentUrl: 'http://localhost:8080'
+  stagingUrl: '$(STAGING_BASE_URL)'
+  productionUrl: '$(PRODUCTION_BASE_URL)'
+  
+  # Configurações de notificação
+  slackWebhook: '$(SLACK_WEBHOOK_URL)'
+  teamsWebhook: '$(TEAMS_WEBHOOK_URL)'
+  emailRecipients: '$(EMAIL_RECIPIENTS)'
+
+parameters:
+  - name: testType
+    displayName: 'Tipo de Teste'
+    type: string
+    default: 'auto'
+    values:
+      - 'auto'
+      - 'smoke'
+      - 'load'
+      - 'stress'
+      - 'spike'
+      - 'all'
+  
+  - name: environment
+    displayName: 'Ambiente de Teste'
+    type: string
+    default: 'auto'
+    values:
+      - 'auto'
+      - 'development'
+      - 'staging'
+      - 'production'
+  
+  - name: duration
+    displayName: 'Duração Customizada'
+    type: string
+    default: ''
+  
+  - name: virtualUsers
+    displayName: 'Usuários Virtuais'
+    type: number
+    default: 0
+  
+  - name: skipHealthCheck
+    displayName: 'Pular Verificação de Saúde'
+    type: boolean
+    default: false
+  
+  - name: generateReport
+    displayName: 'Gerar Relatório HTML'
+    type: boolean
+    default: true
+  
+  - name: publishResults
+    displayName: 'Publicar Resultados'
+    type: boolean
+    default: true
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+stages:
+  - stage: Validation
+    displayName: 'Validação'
+    jobs:
+      - job: ValidateConfiguration
+        displayName: 'Validar Configuração'
+        steps:
+          - checkout: self
+            fetchDepth: 1
+          
+          - task: NodeTool@0
+            displayName: 'Instalar Node.js'
+            inputs:
+              versionSpec: '$(nodeVersion)'
+          
+          - script: |
+              echo "🔍 Validando configuração do pipeline..."
+              
+              # Determinar configurações baseadas em parâmetros
+              if [ "${{ parameters.testType }}" = "auto" ]; then
+                TEST_TYPES="$(testTypes)"
+              elif [ "${{ parameters.testType }}" = "all" ]; then
+                TEST_TYPES="smoke,load,stress,spike"
+              else
+                TEST_TYPES="${{ parameters.testType }}"
+              fi
+              
+              if [ "${{ parameters.environment }}" = "auto" ]; then
+                TARGET_ENV="$(targetEnvironment)"
+              else
+                TARGET_ENV="${{ parameters.environment }}"
+              fi
+              
+              echo "##vso[task.setvariable variable=testTypesToRun;isOutput=true]$TEST_TYPES"
+              echo "##vso[task.setvariable variable=targetEnv;isOutput=true]$TARGET_ENV"
+              
+              echo "📋 Configuração determinada:"
+              echo "  Tipos de teste: $TEST_TYPES"
+              echo "  Ambiente: $TARGET_ENV"
+              echo "  Branch: $(Build.SourceBranch)"
+              echo "  Trigger: $(Build.Reason)"
+            displayName: 'Determinar Configuração'
+            name: config
+          
+          - script: |
+              echo "🔍 Validando arquivos de teste..."
+              
+              LOAD_TESTS_DIR="$(Build.SourcesDirectory)/load-tests"
+              
+              # Verificar estrutura de diretórios
+              for dir in "tests" "scripts" "config" "data" "environments"; do
+                if [ ! -d "$LOAD_TESTS_DIR/$dir" ]; then
+                  echo "❌ Diretório não encontrado: $dir"
+                  exit 1
+                fi
+                echo "✅ Diretório encontrado: $dir"
+              done
+              
+              # Verificar arquivos de teste
+              for test_type in smoke load stress spike; do
+                test_file="$LOAD_TESTS_DIR/tests/$test_type-test.js"
+                if [ ! -f "$test_file" ]; then
+                  echo "❌ Arquivo de teste não encontrado: $test_file"
+                  exit 1
+                fi
+                echo "✅ Arquivo de teste encontrado: $test_type-test.js"
+              done
+              
+              # Verificar configurações de ambiente
+              for env in development staging production; do
+                env_file="$LOAD_TESTS_DIR/environments/$env.js"
+                if [ ! -f "$env_file" ]; then
+                  echo "⚠️ Configuração de ambiente não encontrada: $env.js"
+                else
+                  echo "✅ Configuração de ambiente encontrada: $env.js"
+                fi
+              done
+              
+              echo "✅ Validação de arquivos concluída"
+            displayName: 'Validar Arquivos'
+          
+          - script: |
+              echo "📦 Instalando dependências..."
+              
+              cd $(Build.SourcesDirectory)/load-tests
+              
+              # Instalar dependências Node.js se package.json existir
+              if [ -f "package.json" ]; then
+                npm ci
+                echo "✅ Dependências Node.js instaladas"
+              else
+                echo "⚠️ package.json não encontrado - criando dependências básicas"
+                npm init -y
+                npm install --save-dev k6-reporter html-reporter
+              fi
+            displayName: 'Instalar Dependências'
+
+  - stage: Setup
+    displayName: 'Preparação'
+    dependsOn: Validation
+    variables:
+      testTypesToRun: $[ stageDependencies.Validation.ValidateConfiguration.outputs['config.testTypesToRun'] ]
+      targetEnv: $[ stageDependencies.Validation.ValidateConfiguration.outputs['config.targetEnv'] ]
+    jobs:
+      - job: InstallK6
+        displayName: 'Instalar K6'
+        steps:
+          - script: |
+              echo "📦 Instalando K6 v$(k6Version)..."
+              
+              # Download e instalação do K6
+              curl -L "https://github.com/grafana/k6/releases/download/v$(k6Version)/k6-v$(k6Version)-linux-amd64.tar.gz" | tar xz
+              sudo mv k6-v$(k6Version)-linux-amd64/k6 /usr/local/bin/
+              
+              # Verificar instalação
+              k6 version
+              echo "✅ K6 instalado com sucesso"
+            displayName: 'Instalar K6'
+          
+          - script: |
+              echo "🔧 Preparando ambiente de teste..."
+              
+              # Criar diretórios de output
+              mkdir -p $(Agent.TempDirectory)/k6-reports
+              mkdir -p $(Agent.TempDirectory)/k6-logs
+              
+              # Definir variáveis de ambiente
+              echo "##vso[task.setvariable variable=K6_REPORTS_DIR]$(Agent.TempDirectory)/k6-reports"
+              echo "##vso[task.setvariable variable=K6_LOGS_DIR]$(Agent.TempDirectory)/k6-logs"
+              
+              # Configurar URL base baseada no ambiente
+              case "$(targetEnv)" in
+                "development")
+                  BASE_URL="$(developmentUrl)"
+                  ;;
+                "staging")
+                  BASE_URL="$(stagingUrl)"
+                  ;;
+                "production")
+                  BASE_URL="$(productionUrl)"
+                  ;;
+                *)
+                  BASE_URL="$(developmentUrl)"
+                  ;;
+              esac
+              
+              echo "##vso[task.setvariable variable=BASE_URL]$BASE_URL"
+              echo "🔗 URL base configurada: $BASE_URL"
+            displayName: 'Preparar Ambiente'
+
+  - stage: HealthCheck
+    displayName: 'Verificação de Saúde'
+    dependsOn: Setup
+    condition: and(succeeded(), eq('${{ parameters.skipHealthCheck }}', false))
+    variables:
+      targetEnv: $[ stageDependencies.Validation.ValidateConfiguration.outputs['config.targetEnv'] ]
+    jobs:
+      - job: SystemHealth
+        displayName: 'Verificar Saúde do Sistema'
+        steps:
+          - script: |
+              echo "🏥 Verificando saúde do sistema..."
+              
+              # Configurar URL baseada no ambiente
+              case "$(targetEnv)" in
+                "development")
+                  HEALTH_URL="$(developmentUrl)/health"
+                  ;;
+                "staging")
+                  HEALTH_URL="$(stagingUrl)/health"
+                  ;;
+                "production")
+                  HEALTH_URL="$(productionUrl)/health"
+                  ;;
+                *)
+                  HEALTH_URL="$(developmentUrl)/health"
+                  ;;
+              esac
+              
+              echo "🔗 Testando: $HEALTH_URL"
+              
+              # Verificar conectividade
+              for i in {1..5}; do
+                if curl -f -s --max-time 10 "$HEALTH_URL" > /dev/null; then
+                  echo "✅ Sistema está saudável (tentativa $i)"
+                  
+                  # Medir tempo de resposta
+                  RESPONSE_TIME=$(curl -o /dev/null -s -w "%{time_total}" "$HEALTH_URL")
+                  echo "⏱️ Tempo de resposta: ${RESPONSE_TIME}s"
+                  
+                  # Verificar se tempo de resposta é aceitável
+                  if (( $(echo "$RESPONSE_TIME > 5.0" | bc -l) )); then
+                    echo "⚠️ Tempo de resposta alto: ${RESPONSE_TIME}s"
+                  fi
+                  
+                  exit 0
+                else
+                  echo "❌ Falha na verificação de saúde (tentativa $i)"
+                  if [ $i -eq 5 ]; then
+                    echo "💥 Sistema não está respondendo após 5 tentativas"
+                    exit 1
+                  fi
+                  sleep 10
+                fi
+              done
+            displayName: 'Verificar Conectividade'
+          
+          - script: |
+              echo "📊 Verificando métricas do sistema..."
+              
+              # Verificar métricas se endpoint estiver disponível
+              METRICS_URL="$(BASE_URL)/metrics"
+              
+              if curl -f -s --max-time 5 "$METRICS_URL" > /dev/null; then
+                echo "✅ Endpoint de métricas disponível"
+                
+                # Capturar algumas métricas básicas
+                curl -s "$METRICS_URL" | head -20
+              else
+                echo "⚠️ Endpoint de métricas não disponível"
+              fi
+            displayName: 'Verificar Métricas'
+            continueOnError: true
+
+  - stage: LoadTesting
+    displayName: 'Testes de Carga'
+    dependsOn: 
+      - Setup
+      - HealthCheck
+    condition: or(succeeded(), and(failed('HealthCheck'), eq('${{ parameters.skipHealthCheck }}', true)))
+    variables:
+      testTypesToRun: $[ stageDependencies.Validation.ValidateConfiguration.outputs['config.testTypesToRun'] ]
+      targetEnv: $[ stageDependencies.Validation.ValidateConfiguration.outputs['config.targetEnv'] ]
+    jobs:
+      - job: ExecuteTests
+        displayName: 'Executar Testes'
+        timeoutInMinutes: $(testTimeout)
+        strategy:
+          matrix:
+            ${{ each testType in split(variables.testTypesToRun, ',') }}:
+              ${{ testType }}:
+                testType: ${{ testType }}
+        steps:
+          - checkout: self
+            fetchDepth: 1
+          
+          - script: |
+              echo "📦 Reinstalando K6..."
+              curl -L "https://github.com/grafana/k6/releases/download/v$(k6Version)/k6-v$(k6Version)-linux-amd64.tar.gz" | tar xz
+              sudo mv k6-v$(k6Version)-linux-amd64/k6 /usr/local/bin/
+              k6 version
+            displayName: 'Reinstalar K6'
+          
+          - script: |
+              echo "🚀 Executando teste: $(testType)"
+              
+              cd $(Build.SourcesDirectory)/load-tests
+              
+              # Preparar diretórios
+              mkdir -p $(Agent.TempDirectory)/k6-reports
+              mkdir -p $(Agent.TempDirectory)/k6-logs
+              
+              # Gerar timestamp
+              TIMESTAMP=$(date +"%Y%m%d-%H%M%S")
+              REPORT_PREFIX="$(Agent.TempDirectory)/k6-reports/$(testType)-$(targetEnv)-$TIMESTAMP"
+              LOG_FILE="$(Agent.TempDirectory)/k6-logs/$(testType)-execution-$TIMESTAMP.log"
+              
+              # Construir comando K6
+              K6_ARGS="run"
+              K6_ARGS="$K6_ARGS --env ENVIRONMENT=$(targetEnv)"
+              K6_ARGS="$K6_ARGS --out json=$REPORT_PREFIX.json"
+              K6_ARGS="$K6_ARGS --out csv=$REPORT_PREFIX.csv"
+              
+              # Adicionar duração customizada
+              if [ -n "${{ parameters.duration }}" ]; then
+                K6_ARGS="$K6_ARGS --duration ${{ parameters.duration }}"
+              fi
+              
+              # Adicionar usuários virtuais
+              if [ ${{ parameters.virtualUsers }} -gt 0 ]; then
+                K6_ARGS="$K6_ARGS --vus ${{ parameters.virtualUsers }}"
+              fi
+              
+              # Arquivo de teste
+              TEST_FILE="tests/$(testType)-test.js"
+              
+              echo "📋 Comando: k6 $K6_ARGS $TEST_FILE"
+              echo "📁 Relatórios: $REPORT_PREFIX.*"
+              echo "📄 Log: $LOG_FILE"
+              
+              # Executar teste
+              echo "⏳ Iniciando execução..."
+              START_TIME=$(date +%s)
+              
+              if k6 $K6_ARGS $TEST_FILE 2>&1 | tee "$LOG_FILE"; then
+                END_TIME=$(date +%s)
+                DURATION=$((END_TIME - START_TIME))
+                echo "✅ Teste $(testType) concluído com sucesso em ${DURATION}s"
+                
+                # Definir variáveis para próximos steps
+                echo "##vso[task.setvariable variable=testSuccess;isOutput=true]true"
+                echo "##vso[task.setvariable variable=reportPrefix;isOutput=true]$REPORT_PREFIX"
+                echo "##vso[task.setvariable variable=logFile;isOutput=true]$LOG_FILE"
+              else
+                END_TIME=$(date +%s)
+                DURATION=$((END_TIME - START_TIME))
+                echo "❌ Teste $(testType) falhou após ${DURATION}s"
+                
+                echo "##vso[task.setvariable variable=testSuccess;isOutput=true]false"
+                echo "##vso[task.setvariable variable=reportPrefix;isOutput=true]$REPORT_PREFIX"
+                echo "##vso[task.setvariable variable=logFile;isOutput=true]$LOG_FILE"
+                
+                exit 1
+              fi
+            displayName: 'Executar Teste $(testType)'
+            name: execution
+          
+          - script: |
+              echo "🔍 Analisando resultados do teste $(testType)..."
+              
+              REPORT_FILE="$(execution.reportPrefix).json"
+              
+              if [ -f "$REPORT_FILE" ]; then
+                echo "📊 Arquivo de resultados encontrado: $REPORT_FILE"
+                
+                # Extrair métricas principais usando jq
+                if command -v jq > /dev/null; then
+                  echo "📈 Métricas principais:"
+                  
+                  # Taxa de falha
+                  FAILURE_RATE=$(jq -r '.metrics.http_req_failed.values.rate // 0' "$REPORT_FILE")
+                  FAILURE_PERCENT=$(echo "$FAILURE_RATE * 100" | bc -l | xargs printf "%.2f")
+                  echo "  📉 Taxa de falha: $FAILURE_PERCENT%"
+                  
+                  # Duração das requisições
+                  AVG_DURATION=$(jq -r '.metrics.http_req_duration.values.avg // 0' "$REPORT_FILE")
+                  P95_DURATION=$(jq -r '.metrics.http_req_duration.values."p(95)" // 0' "$REPORT_FILE")
+                  P99_DURATION=$(jq -r '.metrics.http_req_duration.values."p(99)" // 0' "$REPORT_FILE")
+                  
+                  echo "  ⏱️ Duração média: $(printf "%.2f" $AVG_DURATION)ms"
+                  echo "  📈 P95: $(printf "%.2f" $P95_DURATION)ms"
+                  echo "  📈 P99: $(printf "%.2f" $P99_DURATION)ms"
+                  
+                  # Total de requisições
+                  TOTAL_REQS=$(jq -r '.metrics.http_reqs.values.count // 0' "$REPORT_FILE")
+                  REQ_RATE=$(jq -r '.metrics.http_reqs.values.rate // 0' "$REPORT_FILE")
+                  
+                  echo "  📊 Total de requisições: $TOTAL_REQS"
+                  echo "  🚀 Taxa de requisições: $(printf "%.2f" $REQ_RATE) req/s"
+                  
+                  # Verificar thresholds
+                  case "$(testType)" in
+                    "smoke")
+                      THRESHOLD_FAILURE=1
+                      THRESHOLD_P95=2000
+                      ;;
+                    "load")
+                      THRESHOLD_FAILURE=5
+                      THRESHOLD_P95=3000
+                      ;;
+                    "stress")
+                      THRESHOLD_FAILURE=10
+                      THRESHOLD_P95=8000
+                      ;;
+                    "spike")
+                      THRESHOLD_FAILURE=15
+                      THRESHOLD_P95=10000
+                      ;;
+                    *)
+                      THRESHOLD_FAILURE=5
+                      THRESHOLD_P95=3000
+                      ;;
+                  esac
+                  
+                  THRESHOLDS_PASSED=true
+                  
+                  if (( $(echo "$FAILURE_PERCENT > $THRESHOLD_FAILURE" | bc -l) )); then
+                    echo "  ❌ Taxa de falha muito alta: $FAILURE_PERCENT% > $THRESHOLD_FAILURE%"
+                    THRESHOLDS_PASSED=false
+                  fi
+                  
+                  if (( $(echo "$P95_DURATION > $THRESHOLD_P95" | bc -l) )); then
+                    echo "  ❌ P95 muito alto: $(printf "%.2f" $P95_DURATION)ms > ${THRESHOLD_P95}ms"
+                    THRESHOLDS_PASSED=false
+                  fi
+                  
+                  if [ "$THRESHOLDS_PASSED" = "true" ]; then
+                    echo "✅ Todos os thresholds foram atendidos"
+                  else
+                    echo "❌ Alguns thresholds não foram atendidos"
+                    echo "##vso[task.logissue type=warning]Thresholds não atendidos para teste $(testType)"
+                  fi
+                  
+                  # Salvar métricas como variáveis
+                  echo "##vso[task.setvariable variable=failureRate;isOutput=true]$FAILURE_PERCENT"
+                  echo "##vso[task.setvariable variable=avgDuration;isOutput=true]$AVG_DURATION"
+                  echo "##vso[task.setvariable variable=p95Duration;isOutput=true]$P95_DURATION"
+                  echo "##vso[task.setvariable variable=totalRequests;isOutput=true]$TOTAL_REQS"
+                  echo "##vso[task.setvariable variable=thresholdsPassed;isOutput=true]$THRESHOLDS_PASSED"
+                else
+                  echo "⚠️ jq não disponível - análise detalhada pulada"
+                fi
+              else
+                echo "❌ Arquivo de resultados não encontrado: $REPORT_FILE"
+              fi
+            displayName: 'Analisar Resultados'
+            name: analysis
+            condition: always()
+          
+          - task: NodeTool@0
+            displayName: 'Instalar Node.js para Relatórios'
+            inputs:
+              versionSpec: '$(nodeVersion)'
+            condition: and(always(), eq('${{ parameters.generateReport }}', true))
+          
+          - script: |
+              echo "📊 Gerando relatório HTML..."
+              
+              cd $(Build.SourcesDirectory)/load-tests
+              
+              # Instalar k6-reporter se necessário
+              if [ ! -d "node_modules/k6-reporter" ]; then
+                npm install k6-reporter --save-dev
+              fi
+              
+              REPORT_JSON="$(execution.reportPrefix).json"
+              REPORT_HTML="$(execution.reportPrefix).html"
+              
+              if [ -f "$REPORT_JSON" ]; then
+                TITLE="Load Test Report - $(testType) ($(targetEnv))"
+                
+                if npx k6-reporter "$REPORT_JSON" --output "$REPORT_HTML" --title "$TITLE"; then
+                  echo "✅ Relatório HTML gerado: $REPORT_HTML"
+                  echo "##vso[task.setvariable variable=htmlReport;isOutput=true]$REPORT_HTML"
+                else
+                  echo "❌ Falha ao gerar relatório HTML"
+                fi
+              else
+                echo "❌ Arquivo JSON não encontrado para gerar relatório"
+              fi
+            displayName: 'Gerar Relatório HTML'
+            name: report
+            condition: and(always(), eq('${{ parameters.generateReport }}', true))
+          
+          - task: PublishTestResults@2
+            displayName: 'Publicar Resultados'
+            inputs:
+              testResultsFormat: 'JUnit'
+              testResultsFiles: '$(Agent.TempDirectory)/k6-reports/*.xml'
+              testRunTitle: 'K6 Load Test - $(testType) - $(targetEnv)'
+              mergeTestResults: true
+            condition: and(always(), eq('${{ parameters.publishResults }}', true))
+            continueOnError: true
+          
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publicar Artefatos'
+            inputs:
+              pathToPublish: '$(Agent.TempDirectory)/k6-reports'
+              artifactName: 'k6-reports-$(testType)-$(targetEnv)'
+              publishLocation: 'Container'
+            condition: always()
+          
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publicar Logs'
+            inputs:
+              pathToPublish: '$(Agent.TempDirectory)/k6-logs'
+              artifactName: 'k6-logs-$(testType)-$(targetEnv)'
+              publishLocation: 'Container'
+            condition: always()
+
+  - stage: Reporting
+    displayName: 'Relatórios e Notificações'
+    dependsOn: LoadTesting
+    condition: always()
+    jobs:
+      - job: GenerateReport
+        displayName: 'Gerar Relatório Consolidado'
+        steps:
+          - download: current
+            artifact: 'k6-reports-smoke-$(targetEnv)'
+            displayName: 'Download Smoke Reports'
+            continueOnError: true
+          
+          - download: current
+            artifact: 'k6-reports-load-$(targetEnv)'
+            displayName: 'Download Load Reports'
+            continueOnError: true
+          
+          - download: current
+            artifact: 'k6-reports-stress-$(targetEnv)'
+            displayName: 'Download Stress Reports'
+            continueOnError: true
+          
+          - download: current
+            artifact: 'k6-reports-spike-$(targetEnv)'
+            displayName: 'Download Spike Reports'
+            continueOnError: true
+          
+          - script: |
+              echo "📊 Gerando relatório consolidado..."
+              
+              CONSOLIDATED_REPORT="$(Agent.TempDirectory)/consolidated-report.html"
+              
+              cat > "$CONSOLIDATED_REPORT" << 'EOF'
+              <!DOCTYPE html>
+              <html>
+              <head>
+                  <title>K6 Load Test Report - $(Build.BuildNumber)</title>
+                  <meta charset="utf-8">
+                  <style>
+                      body { font-family: Arial, sans-serif; margin: 20px; }
+                      .header { background: #f5f5f5; padding: 20px; border-radius: 5px; }
+                      .test-section { margin: 20px 0; padding: 15px; border: 1px solid #ddd; border-radius: 5px; }
+                      .success { border-left: 5px solid #28a745; }
+                      .warning { border-left: 5px solid #ffc107; }
+                      .error { border-left: 5px solid #dc3545; }
+                      .metric { display: inline-block; margin: 10px; padding: 10px; background: #f8f9fa; border-radius: 3px; }
+                      table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+                      th, td { padding: 8px; text-align: left; border-bottom: 1px solid #ddd; }
+                      th { background-color: #f2f2f2; }
+                  </style>
+              </head>
+              <body>
+                  <div class="header">
+                      <h1>🚀 K6 Load Test Report</h1>
+                      <p><strong>Build:</strong> $(Build.BuildNumber)</p>
+                      <p><strong>Branch:</strong> $(Build.SourceBranchName)</p>
+                      <p><strong>Environment:</strong> $(targetEnv)</p>
+                      <p><strong>Date:</strong> $(date)</p>
+                      <p><strong>Trigger:</strong> $(Build.Reason)</p>
+                  </div>
+              EOF
+              
+              # Adicionar seções para cada tipo de teste
+              for test_type in smoke load stress spike; do
+                if [ -d "$(Pipeline.Workspace)/k6-reports-$test_type-$(targetEnv)" ]; then
+                  echo "  <div class='test-section success'>" >> "$CONSOLIDATED_REPORT"
+                  echo "    <h2>📊 $test_type Test</h2>" >> "$CONSOLIDATED_REPORT"
+                  echo "    <p>Status: ✅ Executed</p>" >> "$CONSOLIDATED_REPORT"
+                  
+                  # Listar arquivos de relatório
+                  for file in $(Pipeline.Workspace)/k6-reports-$test_type-$(targetEnv)/*; do
+                    if [ -f "$file" ]; then
+                      filename=$(basename "$file")
+                      echo "    <p>📄 <a href='$file'>$filename</a></p>" >> "$CONSOLIDATED_REPORT"
+                    fi
+                  done
+                  
+                  echo "  </div>" >> "$CONSOLIDATED_REPORT"
+                else
+                  echo "  <div class='test-section warning'>" >> "$CONSOLIDATED_REPORT"
+                  echo "    <h2>📊 $test_type Test</h2>" >> "$CONSOLIDATED_REPORT"
+                  echo "    <p>Status: ⚠️ Not executed</p>" >> "$CONSOLIDATED_REPORT"
+                  echo "  </div>" >> "$CONSOLIDATED_REPORT"
+                fi
+              done
+              
+              cat >> "$CONSOLIDATED_REPORT" << 'EOF'
+                  <div class="test-section">
+                      <h2>📋 Summary</h2>
+                      <p>This report was generated automatically by Azure DevOps Pipeline.</p>
+                      <p>For detailed results, check individual test artifacts.</p>
+                  </div>
+              </body>
+              </html>
+              EOF
+              
+              echo "✅ Relatório consolidado gerado: $CONSOLIDATED_REPORT"
+            displayName: 'Gerar Relatório Consolidado'
+          
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publicar Relatório Consolidado'
+            inputs:
+              pathToPublish: '$(Agent.TempDirectory)/consolidated-report.html'
+              artifactName: 'consolidated-report'
+              publishLocation: 'Container'
+      
+      - job: SendNotifications
+        displayName: 'Enviar Notificações'
+        dependsOn: GenerateReport
+        condition: always()
+        steps:
+          - script: |
+              echo "📧 Preparando notificações..."
+              
+              # Determinar status geral
+              if [ "$(Agent.JobStatus)" = "Succeeded" ]; then
+                STATUS="✅ SUCCESS"
+                COLOR="good"
+              elif [ "$(Agent.JobStatus)" = "SucceededWithIssues" ]; then
+                STATUS="⚠️ SUCCESS WITH ISSUES"
+                COLOR="warning"
+              else
+                STATUS="❌ FAILED"
+                COLOR="danger"
+              fi
+              
+              # Preparar payload para Slack
+              if [ -n "$(slackWebhook)" ]; then
+                SLACK_PAYLOAD=$(cat << EOF
+              {
+                "text": "K6 Load Test Report",
+                "attachments": [
+                  {
+                    "color": "$COLOR",
+                    "title": "🚀 K6 Load Test - Build $(Build.BuildNumber)",
+                    "fields": [
+                      {
+                        "title": "Status",
+                        "value": "$STATUS",
+                        "short": true
+                      },
+                      {
+                        "title": "Environment",
+                        "value": "$(targetEnv)",
+                        "short": true
+                      },
+                      {
+                        "title": "Branch",
+                        "value": "$(Build.SourceBranchName)",
+                        "short": true
+                      },
+                      {
+                        "title": "Trigger",
+                        "value": "$(Build.Reason)",
+                        "short": true
+                      }
+                    ],
+                    "actions": [
+                      {
+                        "type": "button",
+                        "text": "View Build",
+                        "url": "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)"
+                      }
+                    ]
+                  }
+                ]
+              }
+              EOF
+                )
+                
+                echo "📱 Enviando notificação para Slack..."
+                curl -X POST -H 'Content-type: application/json' --data "$SLACK_PAYLOAD" "$(slackWebhook)"
+              fi
+              
+              # Preparar payload para Teams
+              if [ -n "$(teamsWebhook)" ]; then
+                TEAMS_PAYLOAD=$(cat << EOF
+              {
+                "@type": "MessageCard",
+                "@context": "http://schema.org/extensions",
+                "themeColor": "$COLOR",
+                "summary": "K6 Load Test Report",
+                "sections": [
+                  {
+                    "activityTitle": "🚀 K6 Load Test - Build $(Build.BuildNumber)",
+                    "activitySubtitle": "Status: $STATUS",
+                    "facts": [
+                      {
+                        "name": "Environment",
+                        "value": "$(targetEnv)"
+                      },
+                      {
+                        "name": "Branch",
+                        "value": "$(Build.SourceBranchName)"
+                      },
+                      {
+                        "name": "Trigger",
+                        "value": "$(Build.Reason)"
+                      }
+                    ]
+                  }
+                ],
+                "potentialAction": [
+                  {
+                    "@type": "OpenUri",
+                    "name": "View Build",
+                    "targets": [
+                      {
+                        "os": "default",
+                        "uri": "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)"
+                      }
+                    ]
+                  }
+                ]
+              }
+              EOF
+                )
+                
+                echo "📱 Enviando notificação para Teams..."
+                curl -X POST -H 'Content-Type: application/json' --data "$TEAMS_PAYLOAD" "$(teamsWebhook)"
+              fi
+              
+              echo "✅ Notificações enviadas"
+            displayName: 'Enviar Notificações'
+            condition: and(always(), or(ne(variables['slackWebhook'], ''), ne(variables['teamsWebhook'], '')))
+
+  - stage: Cleanup
+    displayName: 'Limpeza'
+    dependsOn: 
+      - LoadTesting
+      - Reporting
+    condition: always()
+    jobs:
+      - job: CleanupResources
+        displayName: 'Limpar Recursos'
+        steps:
+          - script: |
+              echo "🧹 Limpando recursos temporários..."
+              
+              # Limpar arquivos temporários grandes
+              find $(Agent.TempDirectory) -name "*.json" -size +10M -delete 2>/dev/null || true
+              find $(Agent.TempDirectory) -name "*.csv" -size +10M -delete 2>/dev/null || true
+              
+              # Limpar logs antigos
+              find $(Agent.TempDirectory) -name "*.log" -mtime +1 -delete 2>/dev/null || true
+              
+              echo "✅ Limpeza concluída"
+            displayName: 'Limpar Arquivos Temporários'
+          
+          - script: |
+              echo "📊 Resumo da execução:"
+              echo "  Build: $(Build.BuildNumber)"
+              echo "  Status: $(Agent.JobStatus)"
+              echo "  Duração: $(System.JobDisplayName)"
+              echo "  Ambiente: $(targetEnv)"
+              echo "  Tipos de teste: $(testTypesToRun)"
+              echo ""
+              echo "🎉 Pipeline concluído!"
+            displayName: 'Resumo Final'

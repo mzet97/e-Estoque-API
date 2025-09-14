@@ -1,1 +1,12 @@
 global using Xunit;
+global using FluentAssertions;
+global using Microsoft.AspNetCore.Mvc.Testing;
+global using Microsoft.Extensions.DependencyInjection;
+global using System.Net.Http;
+global using System.Net;
+global using Newtonsoft.Json;
+global using System.Text;
+global using Microsoft.EntityFrameworkCore;
+global using e_Estoque_API.Infrastructure.Persistence;
+global using e_Estoque_API.Core.Entities;
+global using Bogus;

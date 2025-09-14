@@ -1,4 +1,4 @@
-﻿using e_Estoque_API.Core.Events.Categories;
+using e_Estoque_API.Core.Events.Categories;
 using e_Estoque_API.Core.Validations;
 using e_Estoque_API.Domain.Entities;
 

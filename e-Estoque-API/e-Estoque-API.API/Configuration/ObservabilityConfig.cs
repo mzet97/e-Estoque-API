@@ -1,4 +1,4 @@
-﻿using OpenTelemetry.Exporter;
+using OpenTelemetry.Exporter;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -50,7 +50,8 @@ public static class ObservabilityConfig
                     .AddPrometheusExporter()
                     .AddOtlpExporter(exporterOptions =>
                     {
-                    exporterOptions.Endpoint = new Uri(uri);
+                        exporterOptions.Endpoint = new Uri(uri);
+                        exporterOptions.Protocol = OtlpExportProtocol.Grpc;
                     })
                     .AddConsoleExporter();
             })
@@ -62,7 +63,11 @@ public static class ObservabilityConfig
                     .AddSqlClientInstrumentation()
                     .AddEntityFrameworkCoreInstrumentation();
 
-                tracing.AddOtlpExporter(exporterOptions => exporterOptions.Endpoint = new Uri(uri));
+                tracing.AddOtlpExporter(exporterOptions => 
+                {
+                    exporterOptions.Endpoint = new Uri(uri);
+                    exporterOptions.Protocol = OtlpExportProtocol.Grpc;
+                });
                 tracing.AddConsoleExporter();
             });
 

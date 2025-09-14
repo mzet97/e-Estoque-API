@@ -2,26 +2,39 @@
   "realm": "e-estoque",
   "enabled": true,
   "displayName": "e-estoque",
+  "verifyEmail": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": false,
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": false,
+  "rememberMe": false,
+  "requiredActions": [],
   "users": [
     {
       "username": "admin",
       "enabled": true,
       "email": "admin@admin.com",
+      "emailVerified": true,
       "firstName": "Admin",
       "lastName": "User",
       "credentials": [
         {
           "type": "password",
-          "value": "admin-password",
+          "value": "dsv@123",
           "temporary": false
         }
       ],
-      "realmRoles": ["admin", "Create", "Read", "Update", "Delete"]
+      "realmRoles": ["admin", "Create", "Read", "Update", "Delete"],
+      "requiredActions": []
     },
     {
       "username": "usuario",
       "enabled": true,
       "email": "usuario@exemplo.com",
+      "emailVerified": true,
       "firstName": "Usuário",
       "lastName": "Comum",
       "credentials": [
@@ -31,7 +44,8 @@
           "temporary": false
         }
       ],
-      "realmRoles": ["user", "Read"]
+      "realmRoles": ["user", "Read"],
+      "requiredActions": []
     }
   ],
   "roles": {

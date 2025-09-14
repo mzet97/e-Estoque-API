@@ -1,4 +1,4 @@
-﻿using e_Estoque_API.Application.Categories.Commands;
+using e_Estoque_API.Application.Categories.Commands;
 using e_Estoque_API.Application.Categories.Commands.Handlers;
 using e_Estoque_API.Core.Exceptions;
 using e_Estoque_API.Core.Fakes;
@@ -33,9 +33,9 @@ public class CreateCategoryCommandHandlerTest : BaseTest, IClassFixture<BaseTest
 
         var command = new CreateCategoryCommand
         {
-            Name = faker.Name,
-            Description = faker.Description,
-            ShortDescription = faker.ShortDescription
+            Name = "Valid Category Name",
+            Description = "Valid Category Description",
+            ShortDescription = "Valid Short Description"
         };
 
         var result = await commandHandler.Handle(command, CancellationToken.None);

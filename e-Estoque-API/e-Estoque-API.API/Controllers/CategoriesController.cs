@@ -30,15 +30,10 @@ public class CategoriesController : MainController
     }
 
     [HttpGet("{id}")]
-    public async Task<IActionResult> Get([FromRoute] Guid id)
+    public async Task<IActionResult> Get(Guid id)
     {
         var query = new GetByIdCategoryQuery(id);
-
         var result = await _mediator.Send(query);
-
-        if (result == null)
-            return CustomResponse(false, null);
-
         return CustomResponse(true, result);
     }
 
@@ -47,8 +42,10 @@ public class CategoriesController : MainController
     public async Task<IActionResult> Post([FromBody] CreateCategoryCommand command)
     {
         var id = await _mediator.Send(command);
-
-        return await Get(id);
+        var query = new GetByIdCategoryQuery(id);
+        var result = await _mediator.Send(query);
+        
+        return CreatedAtAction(nameof(Get), new { id }, result);
     }
 
     [Authorize(Roles = "Create")]

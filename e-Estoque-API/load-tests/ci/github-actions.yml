@@ -1,0 +1,426 @@
+# GitHub Actions Workflow para Testes de Carga K6
+# Objetivo: Automatizar execução de testes de performance em diferentes ambientes
+
+name: Load Testing with K6
+
+on:
+  # Execução manual
+  workflow_dispatch:
+    inputs:
+      test_type:
+        description: 'Tipo de teste (smoke, load, stress, spike)'
+        required: true
+        default: 'smoke'
+        type: choice
+        options:
+          - smoke
+          - load
+          - stress
+          - spike
+      environment:
+        description: 'Ambiente de teste'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - development
+          - staging
+          - production
+      duration:
+        description: 'Duração do teste (opcional)'
+        required: false
+        default: ''
+      
+  # Execução automática
+  schedule:
+    # Smoke test diário às 6h UTC
+    - cron: '0 6 * * *'
+    # Load test semanal aos domingos às 2h UTC
+    - cron: '0 2 * * 0'
+  
+  # Execução em PRs para staging/main
+  pull_request:
+    branches: [ main, staging ]
+    paths:
+      - 'src/**'
+      - 'load-tests/**'
+      - '.github/workflows/load-testing.yml'
+  
+  # Execução em push para main
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'load-tests/**'
+
+env:
+  K6_VERSION: '0.47.0'
+  NODE_VERSION: '18'
+  REPORTS_RETENTION_DAYS: 30
+
+jobs:
+  # Job de validação inicial
+  validate:
+    name: Validate Test Configuration
+    runs-on: ubuntu-latest
+    outputs:
+      test_type: ${{ steps.config.outputs.test_type }}
+      environment: ${{ steps.config.outputs.environment }}
+      should_run: ${{ steps.config.outputs.should_run }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+      
+      - name: Determine test configuration
+        id: config
+        run: |
+          # Determinar tipo de teste baseado no contexto
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TEST_TYPE="${{ github.event.inputs.test_type }}"
+            ENVIRONMENT="${{ github.event.inputs.environment }}"
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
+            if [ "${{ github.event.schedule }}" = "0 6 * * *" ]; then
+              TEST_TYPE="smoke"
+              ENVIRONMENT="staging"
+            else
+              TEST_TYPE="load"
+              ENVIRONMENT="staging"
+            fi
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            TEST_TYPE="smoke"
+            ENVIRONMENT="staging"
+          else
+            TEST_TYPE="smoke"
+            ENVIRONMENT="staging"
+          fi
+          
+          # Verificar se deve executar em produção
+          if [ "$ENVIRONMENT" = "production" ] && [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "❌ Testes em produção só podem ser executados na branch main"
+            echo "should_run=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          
+          echo "test_type=$TEST_TYPE" >> $GITHUB_OUTPUT
+          echo "environment=$ENVIRONMENT" >> $GITHUB_OUTPUT
+          echo "should_run=true" >> $GITHUB_OUTPUT
+          
+          echo "🎯 Configuração: $TEST_TYPE em $ENVIRONMENT"
+      
+      - name: Validate test files
+        run: |
+          echo "🔍 Validando arquivos de teste..."
+          
+          # Verificar se arquivos de teste existem
+          if [ ! -f "load-tests/tests/${{ steps.config.outputs.test_type }}-test.js" ]; then
+            echo "❌ Arquivo de teste não encontrado: ${{ steps.config.outputs.test_type }}-test.js"
+            exit 1
+          fi
+          
+          # Verificar configuração de ambiente
+          if [ ! -f "load-tests/environments/${{ steps.config.outputs.environment }}.js" ]; then
+            echo "❌ Configuração de ambiente não encontrada: ${{ steps.config.outputs.environment }}.js"
+            exit 1
+          fi
+          
+          echo "✅ Arquivos de teste validados"
+
+  # Job principal de teste de carga
+  load-test:
+    name: Run Load Test
+    runs-on: ubuntu-latest
+    needs: validate
+    if: needs.validate.outputs.should_run == 'true'
+    
+    strategy:
+      matrix:
+        # Executar em paralelo se for stress test
+        include:
+          - test_type: ${{ needs.validate.outputs.test_type }}
+            environment: ${{ needs.validate.outputs.environment }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+      
+      - name: Install K6
+        run: |
+          echo "📦 Instalando K6 v${{ env.K6_VERSION }}..."
+          sudo gpg -k
+          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update
+          sudo apt-get install k6=${{ env.K6_VERSION }}
+          k6 version
+      
+      - name: Install dependencies
+        run: |
+          cd load-tests
+          npm install
+      
+      - name: Setup test environment
+        run: |
+          echo "🔧 Configurando ambiente de teste..."
+          
+          # Criar diretórios necessários
+          mkdir -p load-tests/reports
+          mkdir -p load-tests/logs
+          
+          # Configurar variáveis de ambiente
+          echo "TEST_ENVIRONMENT=${{ matrix.environment }}" >> $GITHUB_ENV
+          echo "TEST_TYPE=${{ matrix.test_type }}" >> $GITHUB_ENV
+          echo "REPORT_PATH=load-tests/reports/report-$(date +%Y%m%d-%H%M%S)" >> $GITHUB_ENV
+      
+      - name: Pre-test health check
+        run: |
+          echo "🏥 Verificando saúde do sistema..."
+          
+          # Verificar conectividade com o ambiente
+          case "${{ matrix.environment }}" in
+            "development")
+              BASE_URL="http://localhost:8080"
+              ;;
+            "staging")
+              BASE_URL="${{ secrets.STAGING_BASE_URL }}"
+              ;;
+            "production")
+              BASE_URL="${{ secrets.PRODUCTION_BASE_URL }}"
+              ;;
+          esac
+          
+          echo "🔗 Testando conectividade com $BASE_URL"
+          
+          # Health check básico
+          if ! curl -f -s "$BASE_URL/health" > /dev/null; then
+            echo "❌ Sistema não está respondendo em $BASE_URL/health"
+            exit 1
+          fi
+          
+          echo "✅ Sistema está saudável"
+      
+      - name: Run load test
+        id: test
+        run: |
+          echo "🚀 Executando teste de carga: ${{ matrix.test_type }}"
+          
+          cd load-tests
+          
+          # Configurar opções do K6
+          K6_OPTIONS=""
+          
+          # Adicionar duração customizada se fornecida
+          if [ -n "${{ github.event.inputs.duration }}" ]; then
+            K6_OPTIONS="$K6_OPTIONS --duration ${{ github.event.inputs.duration }}"
+          fi
+          
+          # Executar teste com timeout
+          timeout 30m k6 run \
+            --env ENVIRONMENT=${{ matrix.environment }} \
+            --out json=${{ env.REPORT_PATH }}.json \
+            --out csv=${{ env.REPORT_PATH }}.csv \
+            $K6_OPTIONS \
+            tests/${{ matrix.test_type }}-test.js \
+            2>&1 | tee logs/test-execution.log
+          
+          # Capturar código de saída
+          TEST_EXIT_CODE=${PIPESTATUS[0]}
+          echo "test_exit_code=$TEST_EXIT_CODE" >> $GITHUB_OUTPUT
+          
+          if [ $TEST_EXIT_CODE -eq 0 ]; then
+            echo "✅ Teste concluído com sucesso"
+          else
+            echo "❌ Teste falhou com código $TEST_EXIT_CODE"
+          fi
+      
+      - name: Generate HTML report
+        if: always()
+        run: |
+          echo "📊 Gerando relatório HTML..."
+          
+          cd load-tests
+          
+          # Gerar relatório HTML usando k6-reporter
+          if [ -f "${{ env.REPORT_PATH }}.json" ]; then
+            npx k6-reporter ${{ env.REPORT_PATH }}.json \
+              --output ${{ env.REPORT_PATH }}.html \
+              --title "Load Test Report - ${{ matrix.test_type }} (${{ matrix.environment }})" \
+              --logo "https://k6.io/docs/static/img/k6-logo.svg"
+          fi
+      
+      - name: Analyze results
+        if: always()
+        id: analysis
+        run: |
+          echo "🔍 Analisando resultados..."
+          
+          cd load-tests
+          
+          # Analisar métricas do arquivo JSON
+          if [ -f "${{ env.REPORT_PATH }}.json" ]; then
+            # Extrair métricas principais
+            HTTP_REQ_FAILED=$(jq -r '.metrics.http_req_failed.values.rate // 0' ${{ env.REPORT_PATH }}.json)
+            HTTP_REQ_DURATION_P95=$(jq -r '.metrics.http_req_duration.values."p(95)" // 0' ${{ env.REPORT_PATH }}.json)
+            HTTP_REQS_TOTAL=$(jq -r '.metrics.http_reqs.values.count // 0' ${{ env.REPORT_PATH }}.json)
+            
+            echo "📈 Métricas principais:"
+            echo "- Taxa de falha: ${HTTP_REQ_FAILED}%"
+            echo "- P95 duração: ${HTTP_REQ_DURATION_P95}ms"
+            echo "- Total requests: ${HTTP_REQS_TOTAL}"
+            
+            # Definir thresholds baseado no tipo de teste
+            case "${{ matrix.test_type }}" in
+              "smoke")
+                FAILURE_THRESHOLD=0.01
+                DURATION_THRESHOLD=2000
+                ;;
+              "load")
+                FAILURE_THRESHOLD=0.05
+                DURATION_THRESHOLD=3000
+                ;;
+              "stress")
+                FAILURE_THRESHOLD=0.10
+                DURATION_THRESHOLD=8000
+                ;;
+              "spike")
+                FAILURE_THRESHOLD=0.15
+                DURATION_THRESHOLD=10000
+                ;;
+            esac
+            
+            # Verificar se passou nos thresholds
+            PASSED=true
+            
+            if (( $(echo "$HTTP_REQ_FAILED > $FAILURE_THRESHOLD" | bc -l) )); then
+              echo "❌ Taxa de falha muito alta: $HTTP_REQ_FAILED > $FAILURE_THRESHOLD"
+              PASSED=false
+            fi
+            
+            if (( $(echo "$HTTP_REQ_DURATION_P95 > $DURATION_THRESHOLD" | bc -l) )); then
+              echo "❌ P95 muito alto: $HTTP_REQ_DURATION_P95 > $DURATION_THRESHOLD"
+              PASSED=false
+            fi
+            
+            echo "analysis_passed=$PASSED" >> $GITHUB_OUTPUT
+            echo "failure_rate=$HTTP_REQ_FAILED" >> $GITHUB_OUTPUT
+            echo "p95_duration=$HTTP_REQ_DURATION_P95" >> $GITHUB_OUTPUT
+            echo "total_requests=$HTTP_REQS_TOTAL" >> $GITHUB_OUTPUT
+          else
+            echo "❌ Arquivo de resultados não encontrado"
+            echo "analysis_passed=false" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-results-${{ matrix.test_type }}-${{ matrix.environment }}-${{ github.run_number }}
+          path: |
+            load-tests/reports/
+            load-tests/logs/
+          retention-days: ${{ env.REPORTS_RETENTION_DAYS }}
+      
+      - name: Comment PR with results
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const testType = '${{ matrix.test_type }}';
+            const environment = '${{ matrix.environment }}';
+            const passed = '${{ steps.analysis.outputs.analysis_passed }}' === 'true';
+            const failureRate = '${{ steps.analysis.outputs.failure_rate }}';
+            const p95Duration = '${{ steps.analysis.outputs.p95_duration }}';
+            const totalRequests = '${{ steps.analysis.outputs.total_requests }}';
+            
+            const status = passed ? '✅ PASSOU' : '❌ FALHOU';
+            const emoji = passed ? '🎉' : '⚠️';
+            
+            const body = `## ${emoji} Resultado do Teste de Carga
+            
+            **Tipo:** ${testType}  
+            **Ambiente:** ${environment}  
+            **Status:** ${status}
+            
+            ### 📊 Métricas
+            - **Taxa de falha:** ${failureRate}%
+            - **P95 duração:** ${p95Duration}ms
+            - **Total requests:** ${totalRequests}
+            
+            ### 📁 Artefatos
+            Os relatórios detalhados estão disponíveis nos artefatos desta execução.
+            `;
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
+      
+      - name: Fail job if thresholds not met
+        if: steps.analysis.outputs.analysis_passed == 'false'
+        run: |
+          echo "💥 Teste falhou nos thresholds definidos"
+          exit 1
+
+  # Job de notificação
+  notify:
+    name: Send Notifications
+    runs-on: ubuntu-latest
+    needs: [validate, load-test]
+    if: always() && needs.validate.outputs.should_run == 'true'
+    
+    steps:
+      - name: Notify Slack
+        if: always()
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ needs.load-test.result }}
+          channel: '#load-testing'
+          text: |
+            Load Test ${{ needs.validate.outputs.test_type }} em ${{ needs.validate.outputs.environment }}
+            Status: ${{ needs.load-test.result }}
+            Branch: ${{ github.ref_name }}
+            Commit: ${{ github.sha }}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      
+      - name: Notify Teams
+        if: failure()
+        uses: skitionek/notify-microsoft-teams@master
+        with:
+          webhook_url: ${{ secrets.TEAMS_WEBHOOK_URL }}
+          title: "🚨 Load Test Failed"
+          message: |
+            Teste de carga ${{ needs.validate.outputs.test_type }} falhou no ambiente ${{ needs.validate.outputs.environment }}
+            
+            **Branch:** ${{ github.ref_name }}
+            **Commit:** ${{ github.sha }}
+            **Workflow:** ${{ github.workflow }}
+            
+            Verifique os logs para mais detalhes.
+
+  # Job de limpeza
+  cleanup:
+    name: Cleanup
+    runs-on: ubuntu-latest
+    needs: [load-test, notify]
+    if: always()
+    
+    steps:
+      - name: Cleanup old artifacts
+        run: |
+          echo "🧹 Limpeza automática será feita pelo GitHub após ${{ env.REPORTS_RETENTION_DAYS }} dias"
+          echo "📊 Relatórios mantidos por ${{ env.REPORTS_RETENTION_DAYS }} dias"

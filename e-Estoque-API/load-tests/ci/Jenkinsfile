@@ -1,0 +1,535 @@
+// Jenkinsfile para Testes de Carga K6
+// Objetivo: Pipeline Jenkins para automação de testes de performance
+
+pipeline {
+    agent {
+        label 'k6-agent' // Agent com K6 instalado
+    }
+    
+    parameters {
+        choice(
+            name: 'TEST_TYPE',
+            choices: ['smoke', 'load', 'stress', 'spike'],
+            description: 'Tipo de teste de carga'
+        )
+        choice(
+            name: 'ENVIRONMENT',
+            choices: ['development', 'staging', 'production'],
+            description: 'Ambiente de teste'
+        )
+        string(
+            name: 'DURATION',
+            defaultValue: '',
+            description: 'Duração customizada do teste (opcional)'
+        )
+        booleanParam(
+            name: 'SEND_NOTIFICATIONS',
+            defaultValue: true,
+            description: 'Enviar notificações'
+        )
+        booleanParam(
+            name: 'GENERATE_REPORT',
+            defaultValue: true,
+            description: 'Gerar relatório HTML'
+        )
+    }
+    
+    environment {
+        K6_VERSION = '0.47.0'
+        NODE_VERSION = '18'
+        WORKSPACE_DIR = "${WORKSPACE}/load-tests"
+        REPORTS_DIR = "${WORKSPACE_DIR}/reports"
+        LOGS_DIR = "${WORKSPACE_DIR}/logs"
+        TIMESTAMP = sh(script: 'date +%Y%m%d-%H%M%S', returnStdout: true).trim()
+        REPORT_PREFIX = "${REPORTS_DIR}/report-${TIMESTAMP}"
+    }
+    
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        timeout(time: 1, unit: 'HOURS')
+        timestamps()
+        ansiColor('xterm')
+    }
+    
+    triggers {
+        // Smoke test diário às 6h
+        cron(env.BRANCH_NAME == 'main' ? '0 6 * * *' : '')
+        // Load test semanal aos domingos às 2h
+        cron(env.BRANCH_NAME == 'main' ? '0 2 * * 0' : '')
+    }
+    
+    stages {
+        stage('Preparation') {
+            steps {
+                script {
+                    echo "🚀 Iniciando pipeline de teste de carga"
+                    echo "Tipo: ${params.TEST_TYPE}"
+                    echo "Ambiente: ${params.ENVIRONMENT}"
+                    echo "Branch: ${env.BRANCH_NAME}"
+                    
+                    // Validar parâmetros
+                    if (params.ENVIRONMENT == 'production' && env.BRANCH_NAME != 'main') {
+                        error('❌ Testes em produção só podem ser executados na branch main')
+                    }
+                    
+                    // Definir variáveis globais
+                    env.TEST_CONFIG = "${params.TEST_TYPE}-${params.ENVIRONMENT}"
+                    env.BUILD_DESCRIPTION = "${params.TEST_TYPE} test on ${params.ENVIRONMENT}"
+                    
+                    currentBuild.description = env.BUILD_DESCRIPTION
+                }
+            }
+        }
+        
+        stage('Setup Environment') {
+            parallel {
+                stage('Install Dependencies') {
+                    steps {
+                        script {
+                            echo "📦 Instalando dependências..."
+                            
+                            // Verificar se K6 está instalado
+                            sh '''
+                                if ! command -v k6 &> /dev/null; then
+                                    echo "Instalando K6..."
+                                    curl https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-amd64.tar.gz -L | tar xvz --strip-components 1
+                                    sudo mv k6 /usr/local/bin/
+                                fi
+                                k6 version
+                            '''
+                            
+                            // Instalar dependências Node.js
+                            dir(env.WORKSPACE_DIR) {
+                                sh 'npm install'
+                            }
+                        }
+                    }
+                }
+                
+                stage('Prepare Directories') {
+                    steps {
+                        script {
+                            echo "📁 Preparando diretórios..."
+                            
+                            sh '''
+                                mkdir -p ${REPORTS_DIR}
+                                mkdir -p ${LOGS_DIR}
+                                
+                                # Limpar relatórios antigos (manter últimos 5)
+                                find ${REPORTS_DIR} -name "report-*" -type f | sort -r | tail -n +6 | xargs rm -f || true
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+        
+        stage('Validate Configuration') {
+            steps {
+                script {
+                    echo "🔍 Validando configuração..."
+                    
+                    dir(env.WORKSPACE_DIR) {
+                        // Verificar arquivos de teste
+                        sh '''
+                            if [ ! -f "tests/${TEST_TYPE}-test.js" ]; then
+                                echo "❌ Arquivo de teste não encontrado: ${TEST_TYPE}-test.js"
+                                exit 1
+                            fi
+                            
+                            if [ ! -f "environments/${ENVIRONMENT}.js" ]; then
+                                echo "❌ Configuração de ambiente não encontrada: ${ENVIRONMENT}.js"
+                                exit 1
+                            fi
+                            
+                            echo "✅ Arquivos de configuração validados"
+                        '''
+                        
+                        // Validar sintaxe dos scripts
+                        sh '''
+                            echo "🔍 Validando sintaxe dos scripts..."
+                            k6 inspect tests/${TEST_TYPE}-test.js
+                        '''
+                    }
+                }
+            }
+        }
+        
+        stage('Pre-Test Health Check') {
+            steps {
+                script {
+                    echo "🏥 Verificando saúde do sistema..."
+                    
+                    // Definir URL base baseado no ambiente
+                    def baseUrl
+                    switch(params.ENVIRONMENT) {
+                        case 'development':
+                            baseUrl = 'http://localhost:8080'
+                            break
+                        case 'staging':
+                            baseUrl = env.STAGING_BASE_URL
+                            break
+                        case 'production':
+                            baseUrl = env.PRODUCTION_BASE_URL
+                            break
+                    }
+                    
+                    // Health check
+                    sh '''
+                        echo "🔗 Testando conectividade com ${baseUrl}"
+                        
+                        # Verificar se o serviço está respondendo
+                        if ! curl -f -s "${baseUrl}/health" > /dev/null; then
+                            echo "❌ Sistema não está respondendo em ${baseUrl}/health"
+                            exit 1
+                        fi
+                        
+                        # Verificar tempo de resposta
+                        RESPONSE_TIME=$(curl -o /dev/null -s -w "%{time_total}" "${baseUrl}/health")
+                        echo "⏱️ Tempo de resposta do health check: ${RESPONSE_TIME}s"
+                        
+                        # Falhar se tempo de resposta for muito alto
+                        if (( $(echo "$RESPONSE_TIME > 5.0" | bc -l) )); then
+                            echo "❌ Tempo de resposta muito alto: ${RESPONSE_TIME}s"
+                            exit 1
+                        fi
+                        
+                        echo "✅ Sistema está saudável"
+                    '''.replaceAll('\$\{baseUrl\}', baseUrl)
+                }
+            }
+        }
+        
+        stage('Execute Load Test') {
+            steps {
+                script {
+                    echo "🚀 Executando teste de carga: ${params.TEST_TYPE}"
+                    
+                    dir(env.WORKSPACE_DIR) {
+                        // Preparar comando K6
+                        def k6Command = "k6 run"
+                        k6Command += " --env ENVIRONMENT=${params.ENVIRONMENT}"
+                        k6Command += " --out json=${env.REPORT_PREFIX}.json"
+                        k6Command += " --out csv=${env.REPORT_PREFIX}.csv"
+                        
+                        // Adicionar duração customizada se fornecida
+                        if (params.DURATION) {
+                            k6Command += " --duration ${params.DURATION}"
+                        }
+                        
+                        k6Command += " tests/${params.TEST_TYPE}-test.js"
+                        
+                        // Executar teste com timeout
+                        try {
+                            timeout(time: 30, unit: 'MINUTES') {
+                                sh '''
+                                    echo "Executando: ''' + k6Command + '''"
+                                    ''' + k6Command + ''' 2>&1 | tee ${LOGS_DIR}/test-execution.log
+                                    
+                                    # Capturar código de saída
+                                    echo "TEST_EXIT_CODE=${PIPESTATUS[0]}" > ${LOGS_DIR}/exit_code.env
+                                '''
+                            }
+                        } catch (Exception e) {
+                            echo "⚠️ Teste interrompido por timeout ou erro: ${e.getMessage()}"
+                            currentBuild.result = 'UNSTABLE'
+                        }
+                        
+                        // Ler código de saída
+                        def exitCodeFile = readFile("${env.LOGS_DIR}/exit_code.env").trim()
+                        def exitCode = exitCodeFile.split('=')[1] as Integer
+                        
+                        if (exitCode == 0) {
+                            echo "✅ Teste concluído com sucesso"
+                        } else {
+                            echo "❌ Teste falhou com código ${exitCode}"
+                            currentBuild.result = 'UNSTABLE'
+                        }
+                        
+                        env.TEST_EXIT_CODE = exitCode.toString()
+                    }
+                }
+            }
+        }
+        
+        stage('Generate Reports') {
+            when {
+                expression { params.GENERATE_REPORT }
+            }
+            parallel {
+                stage('HTML Report') {
+                    steps {
+                        script {
+                            echo "📊 Gerando relatório HTML..."
+                            
+                            dir(env.WORKSPACE_DIR) {
+                                sh '''
+                                    if [ -f "${REPORT_PREFIX}.json" ]; then
+                                        # Gerar relatório HTML
+                                        npx k6-reporter ${REPORT_PREFIX}.json \
+                                            --output ${REPORT_PREFIX}.html \
+                                            --title "Load Test Report - ${TEST_TYPE} (${ENVIRONMENT})" \
+                                            --logo "https://k6.io/docs/static/img/k6-logo.svg"
+                                        
+                                        echo "✅ Relatório HTML gerado: ${REPORT_PREFIX}.html"
+                                    else
+                                        echo "❌ Arquivo JSON não encontrado para gerar relatório"
+                                    fi
+                                '''
+                            }
+                        }
+                    }
+                }
+                
+                stage('Performance Analysis') {
+                    steps {
+                        script {
+                            echo "🔍 Analisando performance..."
+                            
+                            dir(env.WORKSPACE_DIR) {
+                                sh '''
+                                    if [ -f "${REPORT_PREFIX}.json" ]; then
+                                        # Extrair métricas principais
+                                        HTTP_REQ_FAILED=$(jq -r '.metrics.http_req_failed.values.rate // 0' ${REPORT_PREFIX}.json)
+                                        HTTP_REQ_DURATION_P95=$(jq -r '.metrics.http_req_duration.values."p(95)" // 0' ${REPORT_PREFIX}.json)
+                                        HTTP_REQS_TOTAL=$(jq -r '.metrics.http_reqs.values.count // 0' ${REPORT_PREFIX}.json)
+                                        VUS_MAX=$(jq -r '.metrics.vus_max.values.max // 0' ${REPORT_PREFIX}.json)
+                                        
+                                        echo "📈 Métricas principais:"
+                                        echo "- Taxa de falha: ${HTTP_REQ_FAILED}%"
+                                        echo "- P95 duração: ${HTTP_REQ_DURATION_P95}ms"
+                                        echo "- Total requests: ${HTTP_REQS_TOTAL}"
+                                        echo "- VUs máximo: ${VUS_MAX}"
+                                        
+                                        # Salvar métricas para uso posterior
+                                        cat > ${LOGS_DIR}/metrics.env << EOF
+HTTP_REQ_FAILED=${HTTP_REQ_FAILED}
+HTTP_REQ_DURATION_P95=${HTTP_REQ_DURATION_P95}
+HTTP_REQS_TOTAL=${HTTP_REQS_TOTAL}
+VUS_MAX=${VUS_MAX}
+EOF
+                                        
+                                        # Verificar thresholds
+                                        case "${TEST_TYPE}" in
+                                            "smoke")
+                                                FAILURE_THRESHOLD=0.01
+                                                DURATION_THRESHOLD=2000
+                                                ;;
+                                            "load")
+                                                FAILURE_THRESHOLD=0.05
+                                                DURATION_THRESHOLD=3000
+                                                ;;
+                                            "stress")
+                                                FAILURE_THRESHOLD=0.10
+                                                DURATION_THRESHOLD=8000
+                                                ;;
+                                            "spike")
+                                                FAILURE_THRESHOLD=0.15
+                                                DURATION_THRESHOLD=10000
+                                                ;;
+                                        esac
+                                        
+                                        # Verificar se passou nos thresholds
+                                        ANALYSIS_PASSED=true
+                                        
+                                        if (( $(echo "$HTTP_REQ_FAILED > $FAILURE_THRESHOLD" | bc -l) )); then
+                                            echo "❌ Taxa de falha muito alta: $HTTP_REQ_FAILED > $FAILURE_THRESHOLD"
+                                            ANALYSIS_PASSED=false
+                                        fi
+                                        
+                                        if (( $(echo "$HTTP_REQ_DURATION_P95 > $DURATION_THRESHOLD" | bc -l) )); then
+                                            echo "❌ P95 muito alto: $HTTP_REQ_DURATION_P95 > $DURATION_THRESHOLD"
+                                            ANALYSIS_PASSED=false
+                                        fi
+                                        
+                                        echo "ANALYSIS_PASSED=$ANALYSIS_PASSED" >> ${LOGS_DIR}/metrics.env
+                                        
+                                        if [ "$ANALYSIS_PASSED" = "true" ]; then
+                                            echo "✅ Análise passou nos thresholds"
+                                        else
+                                            echo "❌ Análise falhou nos thresholds"
+                                        fi
+                                    else
+                                        echo "❌ Arquivo de resultados não encontrado"
+                                        echo "ANALYSIS_PASSED=false" > ${LOGS_DIR}/metrics.env
+                                    fi
+                                '''
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        
+        stage('Archive Results') {
+            steps {
+                script {
+                    echo "📁 Arquivando resultados..."
+                    
+                    // Arquivar relatórios
+                    archiveArtifacts artifacts: 'load-tests/reports/**/*', allowEmptyArchive: true
+                    archiveArtifacts artifacts: 'load-tests/logs/**/*', allowEmptyArchive: true
+                    
+                    // Publicar relatório HTML
+                    publishHTML([
+                        allowMissing: false,
+                        alwaysLinkToLastBuild: true,
+                        keepAll: true,
+                        reportDir: 'load-tests/reports',
+                        reportFiles: "report-${env.TIMESTAMP}.html",
+                        reportName: 'Load Test Report',
+                        reportTitles: "${params.TEST_TYPE} Test Report"
+                    ])
+                    
+                    // Ler métricas para definir status do build
+                    if (fileExists("${env.LOGS_DIR}/metrics.env")) {
+                        def metricsContent = readFile("${env.LOGS_DIR}/metrics.env")
+                        def metrics = [:]
+                        metricsContent.split('\n').each { line ->
+                            if (line.contains('=')) {
+                                def parts = line.split('=')
+                                metrics[parts[0]] = parts[1]
+                            }
+                        }
+                        
+                        if (metrics.ANALYSIS_PASSED == 'false') {
+                            currentBuild.result = 'UNSTABLE'
+                            echo "⚠️ Build marcado como UNSTABLE devido a falha nos thresholds"
+                        }
+                        
+                        // Adicionar métricas à descrição do build
+                        currentBuild.description += "\nFailure Rate: ${metrics.HTTP_REQ_FAILED}%"
+                        currentBuild.description += "\nP95 Duration: ${metrics.HTTP_REQ_DURATION_P95}ms"
+                        currentBuild.description += "\nTotal Requests: ${metrics.HTTP_REQS_TOTAL}"
+                    }
+                }
+            }
+        }
+    }
+    
+    post {
+        always {
+            script {
+                echo "🧹 Executando limpeza..."
+                
+                // Limpar workspace se necessário
+                if (env.BRANCH_NAME != 'main') {
+                    cleanWs()
+                }
+            }
+        }
+        
+        success {
+            script {
+                if (params.SEND_NOTIFICATIONS) {
+                    echo "✅ Enviando notificação de sucesso..."
+                    
+                    // Slack notification
+                    slackSend(
+                        channel: '#load-testing',
+                        color: 'good',
+                        message: "✅ Load Test Successful\n" +
+                                "Type: ${params.TEST_TYPE}\n" +
+                                "Environment: ${params.ENVIRONMENT}\n" +
+                                "Branch: ${env.BRANCH_NAME}\n" +
+                                "Build: ${env.BUILD_URL}"
+                    )
+                    
+                    // Email notification para produção
+                    if (params.ENVIRONMENT == 'production') {
+                        emailext(
+                            subject: "✅ Load Test Success - ${params.TEST_TYPE} on ${params.ENVIRONMENT}",
+                            body: """Load test completed successfully.
+                            
+                            Details:
+                            - Test Type: ${params.TEST_TYPE}
+                            - Environment: ${params.ENVIRONMENT}
+                            - Branch: ${env.BRANCH_NAME}
+                            - Build: ${env.BUILD_URL}
+                            
+                            Please check the attached report for detailed metrics.
+                            """,
+                            to: '${env.LOAD_TEST_EMAIL_RECIPIENTS}'
+                        )
+                    }
+                }
+            }
+        }
+        
+        failure {
+            script {
+                if (params.SEND_NOTIFICATIONS) {
+                    echo "❌ Enviando notificação de falha..."
+                    
+                    // Slack notification
+                    slackSend(
+                        channel: '#load-testing',
+                        color: 'danger',
+                        message: "❌ Load Test Failed\n" +
+                                "Type: ${params.TEST_TYPE}\n" +
+                                "Environment: ${params.ENVIRONMENT}\n" +
+                                "Branch: ${env.BRANCH_NAME}\n" +
+                                "Build: ${env.BUILD_URL}\n" +
+                                "Error: Check build logs for details"
+                    )
+                    
+                    // Email notification crítica
+                    emailext(
+                        subject: "🚨 Load Test FAILED - ${params.TEST_TYPE} on ${params.ENVIRONMENT}",
+                        body: """Load test failed!
+                        
+                        Details:
+                        - Test Type: ${params.TEST_TYPE}
+                        - Environment: ${params.ENVIRONMENT}
+                        - Branch: ${env.BRANCH_NAME}
+                        - Build: ${env.BUILD_URL}
+                        
+                        Please check the build logs immediately.
+                        """,
+                        to: '${env.LOAD_TEST_EMAIL_RECIPIENTS}'
+                    )
+                }
+            }
+        }
+        
+        unstable {
+            script {
+                if (params.SEND_NOTIFICATIONS) {
+                    echo "⚠️ Enviando notificação de instabilidade..."
+                    
+                    slackSend(
+                        channel: '#load-testing',
+                        color: 'warning',
+                        message: "⚠️ Load Test Unstable\n" +
+                                "Type: ${params.TEST_TYPE}\n" +
+                                "Environment: ${params.ENVIRONMENT}\n" +
+                                "Branch: ${env.BRANCH_NAME}\n" +
+                                "Build: ${env.BUILD_URL}\n" +
+                                "Warning: Thresholds not met"
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Função auxiliar para determinar tipo de teste baseado no trigger
+def getTestTypeFromTrigger() {
+    if (env.BUILD_CAUSE?.contains('TimerTrigger')) {
+        def hour = new Date().format('HH') as Integer
+        return hour == 6 ? 'smoke' : 'load'
+    }
+    return 'smoke'
+}
+
+// Função auxiliar para determinar ambiente baseado na branch
+def getEnvironmentFromBranch() {
+    switch(env.BRANCH_NAME) {
+        case 'main':
+            return 'production'
+        case 'staging':
+            return 'staging'
+        default:
+            return 'development'
+    }
+}

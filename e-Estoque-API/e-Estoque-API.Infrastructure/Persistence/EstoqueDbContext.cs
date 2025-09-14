@@ -24,8 +24,12 @@ public class EstoqueDbContext : DbContext
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
+        if (!optionsBuilder.IsConfigured)
+        {
+            optionsBuilder.EnableSensitiveDataLogging();
+        }
+
         optionsBuilder.LogTo(Console.WriteLine);
-        //optionsBuilder.UseLazyLoadingProxies();
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)

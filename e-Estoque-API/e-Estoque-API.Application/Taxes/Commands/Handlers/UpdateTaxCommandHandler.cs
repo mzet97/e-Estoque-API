@@ -1,4 +1,4 @@
-﻿using e_Estoque_API.Application.Extensions;
+using e_Estoque_API.Application.Extensions;
 using e_Estoque_API.Core.Events;
 using e_Estoque_API.Core.Exceptions;
 using e_Estoque_API.Core.Repositories;
@@ -31,7 +31,7 @@ public class UpdateTaxCommandHandler : IRequestHandler<UpdateTaxCommand, Guid>
 
         if (entity is null)
         {
-            var errors = String.Join(",", entity.GetErrors());
+            var errors = "Tax not found";
             var noticiation = new NotificationError("Update Tax has error", errors);
             var routingKey = noticiation.GetType().Name.ToDashCase();
 

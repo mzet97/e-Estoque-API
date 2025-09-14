@@ -1,0 +1,68 @@
+{
+  "name": "e-estoque-api-load-tests",
+  "version": "1.0.0",
+  "description": "Testes de carga para e-Estoque-API usando k6",
+  "main": "index.js",
+  "scripts": {
+    "test:smoke": "k6 run scenarios/smoke/api-health.js",
+    "test:smoke:auth": "k6 run scenarios/smoke/auth-flow.js",
+    "test:load": "k6 run scenarios/load/full-flow.js",
+    "test:load:products": "k6 run scenarios/load/products-api.js",
+    "test:load:categories": "k6 run scenarios/load/categories-api.js",
+    "test:load:customers": "k6 run scenarios/load/customers-api.js",
+    "test:load:sales": "k6 run scenarios/load/sales-api.js",
+    "test:stress": "k6 run scenarios/stress/high-load.js",
+    "test:stress:database": "k6 run scenarios/stress/database-intensive.js",
+    "test:spike": "k6 run scenarios/spike/traffic-spike.js",
+    "test:endurance": "k6 run scenarios/endurance/long-running.js",
+    "test:all": "npm run test:smoke && npm run test:load && npm run test:stress",
+    "test:ci": "npm run test:smoke && npm run test:load",
+    "test:dev": "k6 run -e ENV=development scenarios/smoke/api-health.js",
+    "test:staging": "k6 run -e ENV=staging scenarios/load/full-flow.js",
+    "test:prod": "k6 run -e ENV=production scenarios/smoke/api-health.js",
+    "report:html": "k6 run --out html=reports/test-results.html scenarios/load/full-flow.js",
+    "report:json": "k6 run --out json=reports/test-results.json scenarios/load/full-flow.js",
+    "report:influxdb": "k6 run --out influxdb=http://localhost:8086/k6 scenarios/load/full-flow.js",
+    "clean:reports": "rm -rf reports/*.html reports/*.json reports/*.csv",
+    "setup:data": "node scripts/generate-test-data.js",
+    "docker:build": "docker build -t e-estoque-load-tests .",
+    "docker:run": "docker-compose up --build",
+    "install:k6": "echo 'Por favor, instale k6 manualmente: https://k6.io/docs/getting-started/installation/'"
+  },
+  "keywords": [
+    "k6",
+    "load-testing",
+    "performance",
+    "api-testing",
+    "e-estoque"
+  ],
+  "author": "e-Estoque Team",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/k6": "^0.47.0",
+    "faker": "^6.6.6",
+    "lodash": "^4.17.21"
+  },
+  "engines": {
+    "node": ">=16.0.0",
+    "npm": ">=8.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/seu-usuario/e-Estoque-API.git",
+    "directory": "e-Estoque-API/load-tests"
+  },
+  "bugs": {
+    "url": "https://github.com/seu-usuario/e-Estoque-API/issues"
+  },
+  "homepage": "https://github.com/seu-usuario/e-Estoque-API#readme",
+  "config": {
+    "k6": {
+      "version": ">=0.45.0"
+    }
+  },
+  "volta": {
+    "node": "18.17.0",
+    "npm": "9.6.7"
+  }
+}

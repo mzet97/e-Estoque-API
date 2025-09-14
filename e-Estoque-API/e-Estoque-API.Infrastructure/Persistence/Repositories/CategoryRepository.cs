@@ -1,4 +1,4 @@
-﻿using e_Estoque_API.Core.Entities;
+using e_Estoque_API.Core.Entities;
 using e_Estoque_API.Core.Repositories;
 using Microsoft.EntityFrameworkCore;
 using System.Linq.Expressions;
@@ -14,7 +14,6 @@ public class CategoryRepository : Repository<Category>, ICategoryRepository
     public override async Task<Category?> GetByIdAsync(Guid id)
     {
         return await DbSet
-            .AsNoTracking()
             .Include("Products")
             .Include("Taxs")
             .Where(x => x.Id == id)

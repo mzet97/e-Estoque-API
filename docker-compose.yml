@@ -52,6 +52,7 @@ services:
       - ob-network
     volumes:
       - postgresql_data:/var/lib/postgresql/data
+      - ./init-keycloak-db.sql:/docker-entrypoint-initdb.d/init-keycloak-db.sql
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
       interval: 10s
@@ -59,7 +60,7 @@ services:
       retries: 5
 
   pgadmin:
-    image: dpage/pgadmin4:8.5
+    image: dpage/pgadmin4:8.12
     ports:
       - '15432:80'
     environment:
@@ -123,6 +124,9 @@ services:
       - start-dev
       - '--import-realm'
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       - KC_DB=${KC_DB}
       - KC_DB_URL_HOST=${KC_DB_URL_HOST}
@@ -144,8 +148,6 @@ services:
       - ./keycloak-config/realms/my-realm.json:/opt/keycloak/data/import/my-realm.json
     networks:
       - ob-network
-    depends_on:
-      - postgres
     deploy:
       resources:
         limits:
@@ -161,6 +163,176 @@ services:
         max-file: "3"
     user: "1000:1000"
 
+  # Nginx Load Balancer
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: nginx-lb
+    ports:
+      - '5000:80'
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - e-estoque-api-1
+      - e-estoque-api-2
+      - e-estoque-api-3
+    networks:
+      - ob-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # API Instance 1
+  e-estoque-api-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: e-estoque-api-1
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+      - ConnectionStrings__DefaultConnection=Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Port=5672
+      - RabbitMQ__Username=${RABBITMQ_DEFAULT_USER}
+      - RabbitMQ__Password=${RABBITMQ_DEFAULT_PASS}
+      - Redis__ConnectionString=redis:6379,password=${REDIS_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - ob-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 768M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # API Instance 2
+  e-estoque-api-2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: e-estoque-api-2
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+      - ConnectionStrings__DefaultConnection=Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Port=5672
+      - RabbitMQ__Username=${RABBITMQ_DEFAULT_USER}
+      - RabbitMQ__Password=${RABBITMQ_DEFAULT_PASS}
+      - Redis__ConnectionString=redis:6379,password=${REDIS_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - ob-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 768M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # API Instance 3
+  e-estoque-api-3:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: e-estoque-api-3
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+      - ConnectionStrings__DefaultConnection=Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Port=5672
+      - RabbitMQ__Username=${RABBITMQ_DEFAULT_USER}
+      - RabbitMQ__Password=${RABBITMQ_DEFAULT_PASS}
+      - Redis__ConnectionString=redis:6379,password=${REDIS_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - ob-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 768M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   prometheus:
     image: prom/prometheus:v2.51.2
     container_name: prometheus
@@ -169,6 +341,13 @@ services:
       - '--storage.tsdb.path=/prometheus'
       - '--web.console.libraries=/usr/share/prometheus/console_libraries'
       - '--web.console.templates=/usr/share/prometheus/consoles'
+      - '--storage.tsdb.retention.time=30d'
+      - '--storage.tsdb.retention.size=10GB'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+      - '--storage.tsdb.wal-compression'
+      - '--query.max-concurrency=20'
+      - '--query.timeout=2m'
     ports:
       - '9090:9090'
     restart: unless-stopped
@@ -180,22 +359,26 @@ services:
     user: "nobody"
     healthcheck:
       test: ["CMD", "wget", "--spider", "http://localhost:9090/-/healthy"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     deploy:
       resources:
         limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
           cpus: '0.5'
           memory: 512M
-        reservations:
-          cpus: '0.25'
-          memory: 256M
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
         max-file: "3"
+    environment:
+      - PROMETHEUS_RETENTION_TIME=30d
+      - PROMETHEUS_RETENTION_SIZE=10GB
 
   grafana:
     image: grafana/grafana:11.0.0
@@ -206,24 +389,38 @@ services:
     environment:
       - GF_SECURITY_ADMIN_USER=${GF_SECURITY_ADMIN_USER}
       - GF_SECURITY_ADMIN_PASSWORD=${GF_SECURITY_ADMIN_PASSWORD}
+      - GF_SECURITY_SECRET_KEY=${GF_SECURITY_SECRET_KEY:-grafana_secret_key_change_me}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_USERS_ALLOW_ORG_CREATE=false
+      - GF_USERS_AUTO_ASSIGN_ORG=true
+      - GF_USERS_AUTO_ASSIGN_ORG_ROLE=Viewer
+      - GF_INSTALL_PLUGINS=grafana-clock-panel,grafana-simple-json-datasource,grafana-worldmap-panel,grafana-piechart-panel
+      - GF_FEATURE_TOGGLES_ENABLE=tempoSearch,tempoBackendSearch
+      - GF_LOG_LEVEL=info
+      - GF_METRICS_ENABLED=true
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
     volumes:
       - grafana-storage:/var/lib/grafana
-      - ./grafana/datasource:/etc/grafana/provisioning/datasources
+      - ./grafana/datasource:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/plugins:/var/lib/grafana/plugins
     networks:
       - ob-network
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     deploy:
       resources:
         limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
           cpus: '0.5'
           memory: 512M
-        reservations:
-          cpus: '0.25'
-          memory: 256M
     logging:
       driver: "json-file"
       options:
@@ -233,72 +430,79 @@ services:
     depends_on:
       prometheus:
         condition: service_healthy
+      loki:
+        condition: service_healthy
+      tempo:
+        condition: service_healthy
 
-  sonarqube:
-    image: sonarqube:10.5.1-community
-    hostname: sonarqube
-    container_name: sonarqube
-    depends_on:
-      - postgres
-    environment:
-      - SONAR_JDBC_URL=${SONAR_JDBC_URL}
-      - SONAR_JDBC_USERNAME=${SONAR_JDBC_USERNAME}
-      - SONAR_JDBC_PASSWORD=${SONAR_JDBC_PASSWORD}
-    volumes:
-      - SonarQube_data:/opt/sonarqube/data
-      - SonarQube_extensions:/opt/sonarqube/extensions
-      - SonarQube_logs:/opt/sonarqube/logs
-    ports:
-      - '9000:9000'
-    networks:
-      - ob-network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/api/system/status"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    deploy:
-      resources:
-        limits:
-          cpus: '1.0'
-          memory: 2G
-        reservations:
-          cpus: '0.5'
-          memory: 1G
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-    restart: unless-stopped
+  # sonarqube:
+  #   image: sonarqube:10.5.1-community
+  #   hostname: sonarqube
+  #   container_name: sonarqube
+  #   depends_on:
+  #     - postgres
+  #   environment:
+  #     - SONAR_JDBC_URL=${SONAR_JDBC_URL}
+  #     - SONAR_JDBC_USERNAME=${SONAR_JDBC_USERNAME}
+  #     - SONAR_JDBC_PASSWORD=${SONAR_JDBC_PASSWORD}
+  #   volumes:
+  #     - SonarQube_data:/opt/sonarqube/data
+  #     - SonarQube_extensions:/opt/sonarqube/extensions
+  #     - SonarQube_logs:/opt/sonarqube/logs
+  #   ports:
+  #     - '9000:9000'
+  #   networks:
+  #     - ob-network
+  #   healthcheck:
+  #     test: ["CMD", "curl", "-f", "http://localhost:9000/api/system/status"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         cpus: '1.0'
+  #         memory: 2G
+  #       reservations:
+  #         cpus: '0.5'
+  #         memory: 1G
+  #   logging:
+  #     driver: "json-file"
+  #     options:
+  #       max-size: "10m"
+  #       max-file: "3"
+  #   restart: unless-stopped
 
   jaeger:
     container_name: jaeger
     image: jaegertracing/all-in-one:1.57
     ports:
-      - '6831:6831/udp'
-      - '6832:6832/udp'
-      - '5778:5778'
-      - '16686:16686'
-      - '4317:4317'
-      - '4318:4318'
-      - '14250:14250'
-      - '14269:14269'
-      - '9411:9411'
+      - '6831:6831/udp'  # Jaeger agent UDP
+      - '6832:6832/udp'  # Jaeger agent UDP
+      - '5778:5778'      # Jaeger agent HTTP
+      - '16686:16686'    # Jaeger UI
+      - '14250:14250'    # Jaeger gRPC
+      - '14269:14269'    # Jaeger metrics
+      - '9411:9411'      # Zipkin compatible
     environment:
-      - LOG_LEVEL=${LOG_LEVEL}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - COLLECTOR_OTLP_ENABLED=true
+      - COLLECTOR_ZIPKIN_HOST_PORT=:9411
+      - SPAN_STORAGE_TYPE=memory
+      - MEMORY_MAX_TRACES=50000
     networks:
       - ob-network
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:16686"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     deploy:
       resources:
         limits:
-          cpus: '0.5'
-          memory: 512M
+          cpus: '0.75'
+          memory: 768M
         reservations:
           cpus: '0.25'
           memory: 256M
@@ -308,6 +512,7 @@ services:
         max-size: "10m"
         max-file: "3"
     restart: unless-stopped
+    user: "10001:10001"
 
   loki:
     image: grafana/loki:3.0.0
@@ -316,35 +521,72 @@ services:
       - '3100:3100'
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
-      - ./grafana/loki-config.yaml:/etc/loki/local-config.yaml
-      - loki-data:/tmp/loki
+      - ./grafana/loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
     networks:
       - ob-network
     restart: unless-stopped
+    environment:
+      - LOKI_CONFIG_FILE=/etc/loki/local-config.yaml
+      - LOKI_LOG_LEVEL=info
     healthcheck:
       test: ["CMD", "wget", "--spider", "http://localhost:3100/ready"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 768M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    user: "10001:10001"
 
   tempo:
     image: grafana/tempo:2.5.0
     container_name: tempo
     ports:
       - '3200:3200'
-      - '4319:4318'  # Mudando para 4319 para evitar conflito
+      - '4319:4318'  # OTLP HTTP receiver
+      - '4317:4317'  # OTLP gRPC receiver
     command: -config.file=/etc/tempo/local-config.yaml
     volumes:
-      - ./grafana/tempo-config.yaml:/etc/tempo/local-config.yaml
-      - tempo-data:/tmp/tempo
+      - ./grafana/tempo-config.yaml:/etc/tempo/local-config.yaml:ro
+      - tempo-data:/tmp
     networks:
       - ob-network
     restart: unless-stopped
+    environment:
+      - TEMPO_CONFIG_FILE=/etc/tempo/local-config.yaml
+      - TEMPO_LOG_LEVEL=info
     healthcheck:
       test: ["CMD", "wget", "--spider", "http://localhost:3200/ready"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 768M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    user: "10001:10001"
 
   mimir:
     image: grafana/mimir:2.12.0
@@ -353,16 +595,33 @@ services:
       - '9009:9009'
     command: -config.file=/etc/mimir/local-config.yaml
     volumes:
-      - ./grafana/mimir-config.yaml:/etc/mimir/local-config.yaml
+      - ./grafana/mimir-config.yaml:/etc/mimir/local-config.yaml:ro
       - mimir-data:/tmp/mimir
     networks:
       - ob-network
     restart: unless-stopped
+    environment:
+      - MIMIR_CONFIG_FILE=/etc/mimir/local-config.yaml
+      - MIMIR_LOG_LEVEL=info
     healthcheck:
       test: ["CMD", "wget", "--spider", "http://localhost:9009/ready"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 networks:
   ob-network:

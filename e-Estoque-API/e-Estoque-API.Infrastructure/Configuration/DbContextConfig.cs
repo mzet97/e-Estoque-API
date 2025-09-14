@@ -12,8 +12,10 @@ public static class DbContextConfig
     {
         services.AddDbContext<EstoqueDbContext>(options =>
         {
-            options.UseNpgsql(configuration.GetConnectionString("DefaultConnection"));
+            options.UseNpgsql(configuration.GetConnectionString("DefaultConnection"), 
+                b => b.MigrationsAssembly(typeof(EstoqueDbContext).Assembly.FullName));
             options.EnableSensitiveDataLogging(true);
+
         });
 
         services.AddHealthChecks()

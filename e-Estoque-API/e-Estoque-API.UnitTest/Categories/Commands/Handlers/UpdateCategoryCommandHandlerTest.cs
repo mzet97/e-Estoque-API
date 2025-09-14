@@ -1,5 +1,6 @@
-﻿using e_Estoque_API.Application.Categories.Commands;
+using e_Estoque_API.Application.Categories.Commands;
 using e_Estoque_API.Application.Categories.Commands.Handlers;
+using e_Estoque_API.Core.Entities;
 using e_Estoque_API.Core.Exceptions;
 using e_Estoque_API.Core.Fakes;
 using e_Estoque_API.Core.Repositories;
@@ -24,9 +25,14 @@ public class UpdateCategoryCommandHandlerTest : BaseTest, IClassFixture<BaseTest
     public async Task UpdateCategoryCommandHandlerSuccess()
     {
         // Arrange
+        SeedTestData();
         var categoryRepository = _serviceProvide.GetService<ICategoryRepository>();
         var messageBusMock = new Mock<IMessageBusClient>();
 
+        // Criar uma categoria diretamente no repositório para garantir que existe
+        var testCategory = Category.Create("Test Category", "Test Description", "TEST");
+        await categoryRepository.AddAsync(testCategory);
+        
         var listAll = await categoryRepository.GetAllAsync();
         var category = listAll.First();
 
@@ -66,9 +72,14 @@ public class UpdateCategoryCommandHandlerTest : BaseTest, IClassFixture<BaseTest
     public async Task UpdateCategoryCommandHandlerValidationFailure()
     {
         // Arrange
+        SeedTestData();
         var categoryRepository = _serviceProvide.GetService<ICategoryRepository>();
         var messageBusMock = new Mock<IMessageBusClient>();
 
+        // Criar uma categoria diretamente no repositório para garantir que existe
+        var testCategory = Category.Create("Test Category", "Test Description", "TEST");
+        await categoryRepository.AddAsync(testCategory);
+        
         var listAll = await categoryRepository.GetAllAsync();
         var category = listAll.First();
 
