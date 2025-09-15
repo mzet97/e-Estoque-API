@@ -29,6 +29,17 @@ public class CompaniesController : MainController
         return CustomResponse(true, result);
     }
 
+    [HttpGet("gridify")]
+    public async Task<IActionResult> GetWithGridify([FromQuery] GridifyCompanyQuery query)
+    {
+        var result = await _mediator.Send(query);
+
+        if (result == null)
+            return CustomResponse(false, null);
+
+        return CustomResponse(true, result);
+    }
+
     [HttpGet("{id}")]
     public async Task<IActionResult> Get([FromRoute] Guid id)
     {

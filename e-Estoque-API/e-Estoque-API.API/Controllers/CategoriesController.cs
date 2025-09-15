@@ -1,4 +1,4 @@
-﻿using e_Estoque_API.Application.Categories.Commands;
+using e_Estoque_API.Application.Categories.Commands;
 using e_Estoque_API.Application.Categories.Queries;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -20,6 +20,17 @@ public class CategoriesController : MainController
 
     [HttpGet]
     public async Task<IActionResult> Get([FromQuery] SearchCategoryQuery query)
+    {
+        var result = await _mediator.Send(query);
+
+        if (result == null)
+            return CustomResponse(false, null);
+
+        return CustomResponse(true, result);
+    }
+
+    [HttpGet("gridify")]
+    public async Task<IActionResult> GetWithGridify([FromQuery] GridifyCategoryQuery query)
     {
         var result = await _mediator.Send(query);
 

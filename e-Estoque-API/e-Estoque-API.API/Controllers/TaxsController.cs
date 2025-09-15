@@ -1,4 +1,4 @@
-﻿using e_Estoque_API.Application.Taxes.Commands;
+using e_Estoque_API.Application.Taxes.Commands;
 using e_Estoque_API.Application.Taxes.Queries;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -20,6 +20,17 @@ public class TaxsController : MainController
 
     [HttpGet]
     public async Task<IActionResult> Get([FromQuery] SearchTaxQuery query)
+    {
+        var result = await _mediator.Send(query);
+
+        if (result == null)
+            return CustomResponse(false, null);
+
+        return CustomResponse(true, result);
+    }
+
+    [HttpGet("gridify")]
+    public async Task<IActionResult> GetWithGridify([FromQuery] GridifyTaxQuery query)
     {
         var result = await _mediator.Send(query);
 

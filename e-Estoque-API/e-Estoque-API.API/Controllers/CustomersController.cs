@@ -1,4 +1,4 @@
-﻿using e_Estoque_API.Application.Customers.Commands;
+using e_Estoque_API.Application.Customers.Commands;
 using e_Estoque_API.Application.Customers.Queries;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -20,6 +20,17 @@ public class CustomersController : MainController
 
     [HttpGet]
     public async Task<IActionResult> Get([FromQuery] SearchCustomerQuery query)
+    {
+        var result = await _mediator.Send(query);
+
+        if (result == null)
+            return CustomResponse(false, null);
+
+        return CustomResponse(true, result);
+    }
+
+    [HttpGet("gridify")]
+    public async Task<IActionResult> GetWithGridify([FromQuery] GridifyCustomerQuery query)
     {
         var result = await _mediator.Send(query);
 
