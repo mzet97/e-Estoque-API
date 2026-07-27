@@ -41,7 +41,8 @@ public class LoginUserCommandHandler : IRequestHandler<LoginUserCommand, TokenVi
             { "client_secret", _keycloak.Credentials.Secret },
         };
         httpRequest.Content = new FormUrlEncodedContent(formurlencoded);
-        var response = await client.SendAsync(httpRequest).Result.Content.ReadAsStringAsync();
+        var httpResponse = await client.SendAsync(httpRequest);
+        var response = await httpResponse.Content.ReadAsStringAsync();
 
         var serializeOptions = new JsonSerializerOptions
         {

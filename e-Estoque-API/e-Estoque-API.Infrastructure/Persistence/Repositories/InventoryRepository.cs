@@ -54,7 +54,7 @@ public class InventoryRepository : Repository<Inventory>, IInventoryRepository
     {
         var query = DbSet.AsQueryable();
 
-        var paged = PagedResult.Create(page, pageSize, query.Count());
+        var paged = PagedResult.Create(page, pageSize, await query.CountAsync());
 
         if (predicate != null)
         {

@@ -48,7 +48,7 @@ public class SaleProductRepository : Repository<SaleProduct>, ISaleProductReposi
     {
         var query = DbSet.AsQueryable();
 
-        var paged = PagedResult.Create(page, pageSize, query.Count());
+        var paged = PagedResult.Create(page, pageSize, await query.CountAsync());
 
         if (predicate != null)
         {

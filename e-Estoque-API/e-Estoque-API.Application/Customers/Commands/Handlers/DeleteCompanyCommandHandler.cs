@@ -36,7 +36,7 @@ public class DeleteCustomerCommandHandler : IRequestHandler<DeleteCustomerComman
             throw new NotFoundException("Delete Error");
         }
 
-        await _customerRepository.RemoveAsync(entity.Id);
+        await _customerRepository.DisableAsync(entity.Id);
 
         return Unit.Value;
     }

@@ -11,41 +11,31 @@ namespace e_Estoque_API.Application.Sales.Commands.Handlers;
 public class CreateSaleCommandHandler : IRequestHandler<CreateSaleCommand, Guid>
 {
     private readonly ISaleRepository _saleRepository;
-    private readonly ICompanyRepository _companyRepository;
+    private readonly ICustomerRepository _customerRepository;
     private readonly IProductRepository _productRepository;
     private readonly IMessageBusClient _messageBus;
 
     public CreateSaleCommandHandler(
         ISaleRepository saleRepository,
-        ICompanyRepository companyRepository,
+        ICustomerRepository customerRepository,
         IMessageBusClient messageBus,
         IProductRepository productRepository)
     {
         _saleRepository = saleRepository;
-        _companyRepository = companyRepository;
+        _customerRepository = customerRepository;
         _messageBus = messageBus;
         _productRepository = productRepository;
     }
 
     public async Task<Guid> Handle(CreateSaleCommand request, CancellationToken cancellationToken)
     {
-        var company = await _companyRepository.GetByIdAsync(request.IdCustomer);
-
-        if (company is null)
-        {
-            var noticiation = new NotificationError("Company not found", "Company not found");
-            var routingKey = noticiation.GetType().Name.ToDashCase();
-            _messageBus.Publish(noticiation, routingKey, "noticiation-service");
-            throw new NotFoundException("Company not found");
-        }
-
-        var customer = await _companyRepository.GetByIdAsync(request.IdCustomer);
+        var customer = await _customerRepository.GetByIdAsync(request.IdCustomer);
 
         if (customer is null)
         {
             var noticiation = new NotificationError("Customer not found", "Customer not found");
             var routingKey = noticiation.GetType().Name.ToDashCase();
-            _messageBus.Publish(noticiation, routingKey, "noticiation-service");
+            _messageBus.Publish(noticiation, routingKey, "notification-service");
             throw new NotFoundException("Customer not found");
         }
 

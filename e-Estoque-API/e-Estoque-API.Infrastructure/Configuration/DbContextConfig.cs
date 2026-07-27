@@ -12,10 +12,15 @@ public static class DbContextConfig
     {
         services.AddDbContext<EstoqueDbContext>(options =>
         {
-            options.UseNpgsql(configuration.GetConnectionString("DefaultConnection"), 
+            options.UseNpgsql(configuration.GetConnectionString("DefaultConnection"),
                 b => b.MigrationsAssembly(typeof(EstoqueDbContext).Assembly.FullName));
-            options.EnableSensitiveDataLogging(true);
 
+            // SensitiveDataLogging apenas em desenvolvimento
+            var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+            if (environment == "Development")
+            {
+                options.EnableSensitiveDataLogging(true);
+            }
         });
 
         services.AddHealthChecks()

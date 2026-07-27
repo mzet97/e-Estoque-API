@@ -1,4 +1,3 @@
-using e_Estoque_API.Application.Products.Commands;
 using e_Estoque_API.Application.Sales.Commands;
 using e_Estoque_API.Application.Sales.Queries;
 using MediatR;
@@ -65,8 +64,9 @@ public class SalesController : MainController
 
     [Authorize(Roles = "Create")]
     [HttpPut("{id}")]
-    public async Task<IActionResult> Put([FromRoute] Guid id, [FromBody] UpdateProductCommand command)
+    public async Task<IActionResult> Put([FromRoute] Guid id, [FromBody] UpdateSaleCommand command)
     {
+        command.Id = id;
         var result = await _mediator.Send(command);
 
         return await Get(result);
@@ -76,7 +76,7 @@ public class SalesController : MainController
     [HttpDelete("{id}")]
     public async Task<IActionResult> Delete([FromRoute] Guid id)
     {
-        var command = new DeleteProductCommand(id);
+        var command = new DeleteSaleCommand(id);
 
         var result = await _mediator.Send(command);
 

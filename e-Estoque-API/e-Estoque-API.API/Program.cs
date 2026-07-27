@@ -59,7 +59,7 @@ builder.Services
         .OrderBy()                                      
         .Expand()                                       
         .Count()                                        
-        .SetMaxTop(null)                                
+        .SetMaxTop(1000)
     );
 
 builder.Services.AddEndpointsApiExplorer();

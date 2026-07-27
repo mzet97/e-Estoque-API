@@ -13,7 +13,7 @@ namespace e_Estoque_API.UnitTest.Sales.Commands.Handlers;
 public class CreateSaleCommandHandlerTest : BaseTest
 {
     private readonly Mock<ISaleRepository> _saleRepositoryMock;
-    private readonly Mock<ICompanyRepository> _companyRepositoryMock;
+    private readonly Mock<ICustomerRepository> _customerRepositoryMock;
     private readonly Mock<IProductRepository> _productRepositoryMock;
     private readonly Mock<IMessageBusClient> _messageBusMock;
     private readonly CreateSaleCommandHandler _handler;
@@ -21,12 +21,12 @@ public class CreateSaleCommandHandlerTest : BaseTest
     public CreateSaleCommandHandlerTest()
     {
         _saleRepositoryMock = new Mock<ISaleRepository>();
-        _companyRepositoryMock = new Mock<ICompanyRepository>();
+        _customerRepositoryMock = new Mock<ICustomerRepository>();
         _productRepositoryMock = new Mock<IProductRepository>();
         _messageBusMock = new Mock<IMessageBusClient>();
         _handler = new CreateSaleCommandHandler(
             _saleRepositoryMock.Object,
-            _companyRepositoryMock.Object,
+            _customerRepositoryMock.Object,
             _messageBusMock.Object,
             _productRepositoryMock.Object);
     }
@@ -98,18 +98,22 @@ public class CreateSaleCommandHandlerTest : BaseTest
             IdsProducts = new List<Guid> { productId1, productId2 }
         };
 
-        _companyRepositoryMock.Setup(x => x.GetByIdAsync(companyId))
-            .ReturnsAsync(company);
-        
-        _companyRepositoryMock.Setup(x => x.GetByIdAsync(customerId))
-            .ReturnsAsync(company); // Using company as customer for simplicity
-        
+        var customer = Customer.Create(
+            "Test Customer",
+            "12345678901",
+            "test@customer.com",
+            "Test Description",
+            "123456789");
+
+        _customerRepositoryMock.Setup(x => x.GetByIdAsync(customerId))
+            .ReturnsAsync(customer);
+
         _productRepositoryMock.Setup(x => x.GetByIdAsync(productId1))
             .ReturnsAsync(product1);
-        
+
         _productRepositoryMock.Setup(x => x.GetByIdAsync(productId2))
             .ReturnsAsync(product2);
-        
+
         _saleRepositoryMock.Setup(x => x.AddAsync(It.IsAny<Sale>()))
             .Returns(Task.CompletedTask);
 
@@ -123,62 +127,11 @@ public class CreateSaleCommandHandlerTest : BaseTest
     }
 
     [Fact]
-    public async Task CreateSaleCommandHandlerCompanyNotFound()
-    {
-        // Arrange
-        var companyId = Guid.NewGuid();
-        var customerId = Guid.NewGuid();
-        var productId = Guid.NewGuid();
-
-        var command = new CreateSaleCommand
-        {
-            Quantity = 1,
-            TotalPrice = 100.0m,
-            TotalTax = 5.0m,
-            SaleType = Core.Enums.SaleType.Unitary,
-            PaymentType = Core.Enums.PaymentType.CreditCard,
-            DeliveryDate = DateTime.Now.AddDays(7),
-            SaleDate = DateTime.Now,
-            PaymentDate = DateTime.Now,
-            IdCustomer = customerId,
-            IdsProducts = new List<Guid> { productId }
-        };
-
-        _companyRepositoryMock.Setup(x => x.GetByIdAsync(companyId))
-            .ReturnsAsync((Company?)null);
-
-        // Act & Assert
-        await Assert.ThrowsAsync<NotFoundException>(() => _handler.Handle(command, CancellationToken.None));
-        _saleRepositoryMock.Verify(x => x.AddAsync(It.IsAny<Sale>()), Times.Never);
-    }
-
-    [Fact]
     public async Task CreateSaleCommandHandlerCustomerNotFound()
     {
         // Arrange
-        var companyId = Guid.NewGuid();
         var customerId = Guid.NewGuid();
         var productId = Guid.NewGuid();
-
-        var companyAddress = new CompanyAddress(
-            "Test Street",
-            "123",
-            "Apt 1",
-            "Test Neighborhood",
-            "Test District",
-            "Test City",
-            "Test Country",
-            "12345-678",
-            "-23.5505",
-            "-46.6333"
-        );
-        var company = Company.Create(
-            "Test Company",
-            "12345678901234",
-            "test@company.com",
-            "Test Description",
-            "123456789",
-            companyAddress);
 
         var command = new CreateSaleCommand
         {
@@ -194,11 +147,8 @@ public class CreateSaleCommandHandlerTest : BaseTest
             IdsProducts = new List<Guid> { productId }
         };
 
-        _companyRepositoryMock.Setup(x => x.GetByIdAsync(companyId))
-            .ReturnsAsync(company);
-        
-        _companyRepositoryMock.Setup(x => x.GetByIdAsync(customerId))
-            .ReturnsAsync((Company?)null);
+        _customerRepositoryMock.Setup(x => x.GetByIdAsync(customerId))
+            .ReturnsAsync((Customer?)null);
 
         // Act & Assert
         await Assert.ThrowsAsync<NotFoundException>(() => _handler.Handle(command, CancellationToken.None));
@@ -209,29 +159,15 @@ public class CreateSaleCommandHandlerTest : BaseTest
     public async Task CreateSaleCommandHandlerProductNotFound()
     {
         // Arrange
-        var companyId = Guid.NewGuid();
         var customerId = Guid.NewGuid();
         var productId = Guid.NewGuid();
 
-        var companyAddress = new CompanyAddress(
-            "Test Street",
-            "123",
-            "Apt 1",
-            "Test Neighborhood",
-            "Test District",
-            "Test City",
-            "Test Country",
-            "12345-678",
-            "-23.5505",
-            "-46.6333"
-        );
-        var company = Company.Create(
-            "Test Company",
-            "12345678901234",
-            "test@company.com",
+        var customer = Customer.Create(
+            "Test Customer",
+            "12345678901",
+            "test@customer.com",
             "Test Description",
-            "123456789",
-            companyAddress);
+            "123456789");
 
         var command = new CreateSaleCommand
         {
@@ -247,12 +183,9 @@ public class CreateSaleCommandHandlerTest : BaseTest
             IdsProducts = new List<Guid> { productId }
         };
 
-        _companyRepositoryMock.Setup(x => x.GetByIdAsync(companyId))
-            .ReturnsAsync(company);
-        
-        _companyRepositoryMock.Setup(x => x.GetByIdAsync(customerId))
-            .ReturnsAsync(company);
-        
+        _customerRepositoryMock.Setup(x => x.GetByIdAsync(customerId))
+            .ReturnsAsync(customer);
+
         _productRepositoryMock.Setup(x => x.GetByIdAsync(productId))
             .ReturnsAsync((Product?)null);
 

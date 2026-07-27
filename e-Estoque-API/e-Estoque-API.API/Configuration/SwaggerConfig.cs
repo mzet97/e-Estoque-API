@@ -14,8 +14,6 @@ public static class SwaggerConfig
 
         services.AddHttpContextAccessor();
 
-        services.AddExceptionHandler<CustomExceptionHandler>();
-
         services.Configure<ApiBehaviorOptions>(options =>
             options.SuppressModelStateInvalidFilter = true);
 

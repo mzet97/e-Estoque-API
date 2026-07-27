@@ -26,10 +26,14 @@ public class EstoqueDbContext : DbContext
     {
         if (!optionsBuilder.IsConfigured)
         {
-            optionsBuilder.EnableSensitiveDataLogging();
+            // SensitiveDataLogging apenas em desenvolvimento
+            var environment = Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT");
+            if (environment == "Development")
+            {
+                optionsBuilder.EnableSensitiveDataLogging();
+                optionsBuilder.LogTo(Console.WriteLine);
+            }
         }
-
-        optionsBuilder.LogTo(Console.WriteLine);
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)

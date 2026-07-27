@@ -23,12 +23,6 @@ public static class DependencyInjection
             cfg.AddBehavior(typeof(IPipelineBehavior<,>), typeof(ValidationBehaviour<,>));
         });
 
-        // Configurar o AutoMapper
-        services.AddAutoMapper(cfg =>
-        {
-            cfg.AddMaps(typeof(BaseViewModel).Assembly);
-        });
-
         return services;
     }
 
